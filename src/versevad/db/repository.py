@@ -2209,7 +2209,10 @@ class ProjectRepository:
                         )
                     )
             for statistic, value, unit in values:
-                if value is None:
+                if value is None and not (
+                    statistic == "mean"
+                    and item.module_id in {"emotion_association", "emotion_intensity"}
+                ):
                     continue
                 metric_name = f"{item.module_id}_{item.metric_id}_{statistic}"
                 dimension = item.metric_id
@@ -2268,12 +2271,13 @@ class ProjectRepository:
                         item.profile.weighting.value.casefold(),
                         scale,
                         (
-                            f"{item.observation_count} observations; "
+                            f"{item.denominator_count} "
+                            f"{item.denominator_kind.replace('_', ' ')}; "
                             f"{matched_count}/"
                             f"{eligible_count} eligible "
                             f"{'types' if type_weighted else 'tokens'} matched"
                         ),
-                        float(value),
+                        float(value) if value is not None else None,
                         item.observation_count,
                         matched_count,
                         eligible_count,

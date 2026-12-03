@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Standardized primary measurement definitions and completed NRC category
+  records across configurable profiles. Zero association proportions and
+  unavailable intensity means keep distinct representations.
+- Added Work Summary provenance, measurement and field dictionaries,
+  denominator metadata, and a consistent UTC export timestamp within the
+  existing schema 3.0 archive. Added an archive integrity validator and a
+  checksum-aware fixture replay for numerical regression checks.
+- Corrected scholarly sound-density wording to identify supported phoneme
+  populations, and clarified length normalization and coverage terminology.
+
 - Fixed UTF-8 mojibake in representative emotion-contributor frequencies and
   nearby corpus placeholders/separators (`×`, `—`, and `·`).
 - Hardened shared affect-profile selection and contributor rendering against

@@ -787,6 +787,9 @@ def build_corpus_export_bundle(
         author=project.researcher,
         main_report_path="corpus_report.docx",
         main_report_name="Corpus_Report.docx",
+        work_metadata={
+            text.text_id: {"source_text_sha256": text.text_sha256} for text in texts
+        },
     )
 
     archive = io.BytesIO()

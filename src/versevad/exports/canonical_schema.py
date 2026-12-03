@@ -14,13 +14,22 @@ import io
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Inches, Pt, RGBColor
 
-from versevad.exports.metric_labels import human_metric_label
+from versevad.exports.metric_labels import human_metric_label, metric_statistic
+from versevad.exports.measurement_reference import (
+    FIELD_PATH,
+    PROFILE_STATISTICS_PATH,
+    field_dictionary,
+    profile_statistics_csv,
+    reference_tables,
+)
+from versevad.measurement_definitions import DEFINITION_VERSION, MEASUREMENTS, PRIMARY_MEASUREMENTS
 
 
 EXPORT_SCHEMA_VERSION = "3.0"
@@ -63,6 +72,17 @@ MASTER_FIELDS = (
     "type_coverage",
     "observation_count",
     "notes",
+    "availability",
+    "denominator_kind",
+    "denominator_count",
+    "numerator_count",
+    "type_identity_rule",
+    "phrase_match_count",
+    "statistic_type",
+    "distinct_matched_resource_entries",
+    "coverage_type_identity_rule",
+    "profile_id",
+    "profile_label",
 )
 
 _SCOPE_ALIASES = {
@@ -374,8 +394,17 @@ def _record(
     weight = canonical_weighting(weighting)
     resource = canonical_resource_id(resource_id, resource_label)
     registered = RESOURCE_REGISTRY.get(resource, {})
-    counts = _coverage_counts(coverage_source or {}, weight)
+    source = coverage_source or {}
+    counts = _coverage_counts(source, weight)
     canonical_id = canonical_metric_id(module, metric_id, dimension=dimension, category=category)
+    definition = MEASUREMENTS.get(canonical_id)
+    if definition is not None:
+        dimension = dimension or definition.dimension
+        category = category or definition.category
+    denominator_kind = _text(source.get("denominator_kind"))
+    denominator_count = _int_text(source.get("denominator_count"))
+    if not denominator and denominator_kind and denominator_count:
+        denominator = f"{denominator_count} {denominator_kind.replace('_', ' ')}"
     display_label = human_metric_label(
         module_id=module,
         metric_id=canonical_id,
@@ -413,6 +442,24 @@ def _record(
         **counts,
         "observation_count": _int_text(observation_count),
         "notes": _text(notes),
+        "availability": _text(source.get("availability")) or (
+            "available" if _number_text(value) else "unavailable"
+        ),
+        "denominator_kind": denominator_kind or (
+            definition.denominator_kind if definition else ""
+        ),
+        "denominator_count": denominator_count,
+        "numerator_count": _int_text(source.get("numerator_count")),
+        "type_identity_rule": _text(source.get("type_identity_rule")),
+        "phrase_match_count": _int_text(source.get("phrase_match_count")),
+        "statistic_type": metric_statistic(canonical_id, _text(legacy_metric_id or metric_id)) or (
+            "proportion" if module == "emotion_association"
+            else "mean" if canonical_id.endswith(".mean") else ""
+        ),
+        "distinct_matched_resource_entries": _int_text(source.get("distinct_matched_resource_entries")),
+        "coverage_type_identity_rule": _text(source.get("coverage_type_identity_rule")),
+        "profile_id": _text(source.get("profile_id")),
+        "profile_label": _text(source.get("profile_label")),
     }
     return {field: row.get(field, "") for field in MASTER_FIELDS}
 
@@ -781,7 +828,8 @@ def _deduplicate(records: Iterable[dict[str, str]]) -> list[dict[str, str]]:
     result: list[dict[str, str]] = []
     identity_fields = (
         "analysis_id", "work_id", "module_id", "metric_id", "resource_id",
-        "lexical_scope", "weighting", "analysis_level", "corpus_aggregation", "value",
+        "lexical_scope", "weighting", "analysis_level", "corpus_aggregation",
+        "statistic_type", "value",
     )
     for row in records:
         key = tuple(row[field] for field in identity_fields)
@@ -848,9 +896,10 @@ def focused_tables(records: Sequence[Mapping[str, str]], *, mode: str) -> dict[s
 
     groups: dict[str, list[dict[str, str]]] = defaultdict(list)
     for row in records:
-        coverage = row.get("token_coverage", "") or row.get("type_coverage", "")
-        eligible = row.get("eligible_token_count", "") or row.get("eligible_type_count", "")
-        matched = row.get("matched_token_count", "") or row.get("matched_type_count", "")
+        basis = "type" if row.get("weighting") == "type" else "token"
+        coverage = row.get(f"{basis}_coverage", "")
+        eligible = row.get(f"eligible_{basis}_count", "")
+        matched = row.get(f"matched_{basis}_count", "")
         groups[_domain(row.get("module_id", ""))].append(
             {
                 "Work": row.get("title", ""),
@@ -866,6 +915,11 @@ def focused_tables(records: Sequence[Mapping[str, str]], *, mode: str) -> dict[s
                 "Coverage": coverage,
                 "Aggregation": row.get("corpus_aggregation", ""),
                 "Note": row.get("notes", ""),
+                "Observations": row.get("observation_count", ""),
+                "Availability": row.get("availability", ""),
+                "Denominator Kind": row.get("denominator_kind", ""),
+                "Denominator Count": row.get("denominator_count", ""),
+                "Numerator Count": row.get("numerator_count", ""),
             }
         )
     suffix = "_Corpus" if mode == "corpus" else ""
@@ -880,10 +934,11 @@ def _coverage_rows(records: Sequence[Mapping[str, str]]) -> list[dict[str, str]]
     rows: list[dict[str, str]] = []
     seen: set[tuple[str, ...]] = set()
     for row in records:
-        eligible = row.get("eligible_token_count", "") or row.get("eligible_type_count", "")
-        matched = row.get("matched_token_count", "") or row.get("matched_type_count", "")
-        unmatched = row.get("unmatched_token_count", "") or row.get("unmatched_type_count", "")
-        coverage = row.get("token_coverage", "") or row.get("type_coverage", "")
+        basis = "type" if row.get("weighting") == "type" else "token"
+        eligible = row.get(f"eligible_{basis}_count", "")
+        matched = row.get(f"matched_{basis}_count", "")
+        unmatched = row.get(f"unmatched_{basis}_count", "")
+        coverage = row.get(f"{basis}_coverage", "")
         if not any((eligible, matched, unmatched, coverage)):
             continue
         key = (
@@ -1021,6 +1076,18 @@ def build_coverage_report(
 def _metric_dictionary(records: Sequence[Mapping[str, str]]) -> bytes:
     rows: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
+    for definition in PRIMARY_MEASUREMENTS:
+        for resource_id in definition.resource_ids:
+            key = (definition.module_id, definition.metric_id, resource_id)
+            seen.add(key)
+            rows.append({
+                "module_id": key[0],
+                "metric_id": key[1],
+                "metric_label": definition.display_label,
+                "resource_id": resource_id,
+                "unit": definition.unit,
+                "coverage_fields": "token and/or type counts where applicable",
+            })
     for row in records:
         key = (row.get("module_id", ""), row.get("metric_id", ""), row.get("resource_id", ""))
         if key in seen:
@@ -1074,7 +1141,10 @@ def _resource_manifest(
     return _csv_bytes(rows)
 
 
-def _work_summary(records: Sequence[Mapping[str, str]]) -> bytes:
+def _work_summary(
+    records: Sequence[Mapping[str, str]],
+    work_metadata: Mapping[str, Mapping[str, str]],
+) -> tuple[bytes, bytes]:
     selected = {
         "vad.valence.mean": "Valence",
         "vad.arousal.mean": "Arousal",
@@ -1088,13 +1158,25 @@ def _work_summary(records: Sequence[Mapping[str, str]]) -> bytes:
     }
     by_work: dict[tuple[str, str, str], dict[str, str]] = {}
     chosen_rank: dict[tuple[tuple[str, str, str], str], int] = {}
+    chosen_rows: dict[tuple[tuple[str, str, str], str], Mapping[str, str]] = {}
     for row in records:
         if row.get("analysis_level") != "work" or not row.get("work_id"):
             continue
         key = (row.get("work_id", ""), row.get("title", ""), row.get("author", ""))
-        result = by_work.setdefault(key, {"Work ID": key[0], "Title": key[1], "Author": key[2]})
+        metadata = work_metadata.get(key[0], {})
+        result = by_work.setdefault(key, {
+            "Work ID": key[0], "Title": key[1], "Author": key[2],
+            "Export Schema Version": row["export_schema_version"],
+            "Analysis ID": row["analysis_id"],
+            "Analysis Mode": row["analysis_mode"],
+            "Source Text SHA-256": metadata.get("source_text_sha256", ""),
+            "Analysis Configuration ID": metadata.get("analysis_configuration_id", ""),
+            "Preprocessing Configuration ID": metadata.get("preprocessing_configuration_id", ""),
+        })
         label = selected.get(row.get("metric_id", ""))
-        if label and row.get("value", ""):
+        if label and row.get("value", "") and row.get("statistic_type") not in {
+            "sd", "cumulative", "coverage", "type_coverage"
+        }:
             profile = (row.get("lexical_scope", ""), row.get("weighting", ""))
             rank = {
                 ("stopword_excluded", "token"): 0,
@@ -1109,7 +1191,35 @@ def _work_summary(records: Sequence[Mapping[str, str]]) -> bytes:
             if rank < chosen_rank.get(choice_key, 99):
                 result[label] = row["value"]
                 chosen_rank[choice_key] = rank
-    return _csv_bytes(list(by_work.values()))
+                chosen_rows[choice_key] = row
+    provenance = [
+        {
+            "work_id": key[0],
+            "summary_column": label,
+            "analysis_id": row["analysis_id"],
+            "metric_id": row["metric_id"],
+            "resource_id": row["resource_id"],
+            "resource_version": row["resource_version"],
+            "lexical_scope": row["lexical_scope"],
+            "weighting": row["weighting"],
+            "profile_id": row["profile_id"] or (
+                f"{row['lexical_scope'].upper()}__{row['weighting'].upper()}"
+                if row["lexical_scope"] and row["weighting"] else ""
+            ),
+            "profile_label": row["profile_label"],
+            "profile_selection_policy": (
+                "summary profile preference" if row["lexical_scope"] else "module-native"
+            ),
+            "analysis_level": row["analysis_level"],
+            "corpus_aggregation": row["corpus_aggregation"],
+        }
+        for (key, label), row in chosen_rows.items()
+    ]
+    return _csv_bytes(list(by_work.values())), _csv_bytes(provenance, (
+        "work_id", "summary_column", "analysis_id", "metric_id", "resource_id",
+        "resource_version", "lexical_scope", "weighting", "profile_id", "profile_label",
+        "profile_selection_policy", "analysis_level", "corpus_aggregation",
+    ))
 
 
 def _corpus_summary(records: Sequence[Mapping[str, str]]) -> bytes:
@@ -1270,6 +1380,7 @@ def standardize_export_files(
     work_id: str = "",
     main_report_path: str,
     main_report_name: str,
+    work_metadata: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, bytes]:
     """Return the shared schema-v3 archive layout around retained exporter data."""
 
@@ -1305,6 +1416,16 @@ def standardize_export_files(
         ),
         b"",
     )
+    resource_versions = {
+        canonical_resource_id(row.get("resource_id"), row.get("resource")): row["resource_version"]
+        for row in _read_csv(legacy_resource_manifest)
+        if row.get("resource_version")
+    }
+    for row in records:
+        if row["resource_id"] in resource_versions:
+            row["resource_version"] = resource_versions[row["resource_id"]]
+    work_summary, work_provenance = _work_summary(records, work_metadata or {})
+    generated_at_utc = datetime.now(UTC).isoformat(timespec="seconds")
     organized: dict[str, bytes] = {
         "00_READ_ME/START_HERE.txt": _start_here(
             mode_label=mode_label, export_mode=export_mode, title=title
@@ -1315,7 +1436,8 @@ def standardize_export_files(
             records, title=title, mode_label=mode_label
         ),
         MASTER_METRICS_PATH: _csv_bytes(records, MASTER_FIELDS),
-        "03_MASTER_DATA/Work_Summary.csv": _work_summary(records),
+        "03_MASTER_DATA/Work_Summary.csv": work_summary,
+        "03_MASTER_DATA/Work_Summary_Provenance.csv": work_provenance,
         "05_REPRODUCIBILITY/Metric_Dictionary.csv": _metric_dictionary(records),
         "05_REPRODUCIBILITY/Resource_Manifest.csv": _resource_manifest(
             records, legacy_resource_manifest
@@ -1368,6 +1490,14 @@ def standardize_export_files(
             continue
         if lower in repro_names:
             target = f"05_REPRODUCIBILITY/{repro_names[lower]}"
+            if lower == "reproducibility_readme.txt":
+                readme = content.decode("utf-8-sig")
+                content = re.sub(
+                    r"(?m)^- Export timestamp: [^\r\n]*",
+                    f"- Export timestamp: {generated_at_utc}",
+                    readme,
+                    count=1,
+                ).encode("utf-8")
         elif lower in master_names:
             target = f"03_MASTER_DATA/{master_names[lower]}"
         else:
@@ -1390,11 +1520,22 @@ def standardize_export_files(
         "export_type": export_mode,
         "analysis_id": analysis_id,
         "title": title,
-        "generated_at_utc": "",
+        "generated_at_utc": generated_at_utc,
+        "measurement_definition_version": DEFINITION_VERSION,
         "canonical_master_path": MASTER_METRICS_PATH,
         "calculation_policy": "serialization only; no export-time analytical recalculation",
     }]
     organized[EXPORT_METADATA_PATH] = _csv_bytes(metadata)
+    profile_source = organized.get("03_MASTER_DATA/All_Profiles.csv")
+    if profile_source is None:
+        profile_source = organized.get("03_MASTER_DATA/Selected_Profiles.csv")
+    if profile_source is not None and analysis_mode in {"single_poem", "other_text"}:
+        organized[PROFILE_STATISTICS_PATH] = profile_statistics_csv(
+            _read_csv(profile_source), analysis_id=analysis_id, work_id=work_id,
+            csv_bytes=_csv_bytes,
+        )
+    organized.update(reference_tables(_csv_bytes))
+    organized[FIELD_PATH] = field_dictionary(organized, _csv_bytes)
 
     # The manifest is built last and is itself intentionally omitted from its
     # checksum list, avoiding recursive content changes.

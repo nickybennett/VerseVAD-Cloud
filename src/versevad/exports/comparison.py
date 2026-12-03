@@ -784,6 +784,17 @@ def export_poem_comparison_set_bundle(
             )
         ),
         main_report_path="VerseVAD_comprehensive_comparison_report.docx",
+        work_metadata={
+            analysis.document.text_id: {
+                "source_text_sha256": analysis.document.text_sha256,
+                "analysis_configuration_id": analysis.request_configuration_id,
+                "preprocessing_configuration_id": (
+                    analysis.poem_document.configuration.configuration_id
+                    if analysis.poem_document else ""
+                ),
+            }
+            for analysis in comparison_set.analyses
+        },
         main_report_name="Comparison_Report.docx",
     )
     archive = io.BytesIO()

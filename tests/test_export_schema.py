@@ -381,7 +381,7 @@ def test_corpus_summary_preserves_equal_work_and_token_pool_values() -> None:
     )
     summary = list(csv.DictReader(io.StringIO(files["02_METRIC_TABLES/Corpus_Summary.csv"].decode("utf-8-sig"))))
     assert len(summary) == 1
-    assert summary[0]["Metric"] == "Mean Valence"
+    assert summary[0]["Metric"] == "Mean Normative Valence"
     assert summary[0]["Equal-work Value"] == "0.61"
     assert summary[0]["Token-pool Value"] == "0.64"
     assert {row["metric_id"] for row in _master(files)} == {"vad.valence.mean"}

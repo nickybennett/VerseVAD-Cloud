@@ -51,6 +51,7 @@ class ScalarProfileSummary:
     absolute_midpoint_load: float | None
     average_deviation_from_mean: float | None
     coverage: ProfileCoverage
+    distinct_type_identity_count: int
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -140,6 +141,9 @@ def aggregate_scalar_evidence(
             if token_id in token_by_id
         }
         phrase_count = sum(observation.phrase for observation in scoped)
+        by_type: dict[str, float] = {}
+        for observation in scoped:
+            by_type.setdefault(observation.type_identity, observation.value)
         coverage = ProfileCoverage(
             scope=scope,
             eligible_token_count=len(eligible_ids),
@@ -173,9 +177,6 @@ def aggregate_scalar_evidence(
                 # token above, preserving exact scope denominators.
                 values = tuple(observation.value for observation in scoped)
             else:
-                by_type: dict[str, float] = {}
-                for observation in scoped:
-                    by_type.setdefault(observation.type_identity, observation.value)
                 values = tuple(by_type.values())
             total = sum(values) if values else None
             if values:
@@ -208,6 +209,7 @@ def aggregate_scalar_evidence(
                 ),
                 average_deviation_from_mean=average_deviation,
                 coverage=coverage,
+                distinct_type_identity_count=len(by_type),
             )
     return output
 

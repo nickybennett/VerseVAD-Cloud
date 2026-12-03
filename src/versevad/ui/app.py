@@ -378,11 +378,11 @@ def _preprocessor() -> SpacyEnglishPreprocessor:
 
 
 def _percentage(value: float | None) -> str:
-    return "—" if value is None else f"{value:.1%}"
+    return "—" if pd.isna(value) else f"{value:.1%}"
 
 
 def _decimal(value: float | None) -> str:
-    return "—" if value is None else f"{value:.3f}"
+    return "—" if pd.isna(value) else f"{value:.3f}"
 
 
 def _clear_current_text(workspace: str) -> None:
@@ -3805,7 +3805,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                             "Eligible lines": (
                                 pronunciation_summary.eligible_line_count
                             ),
-                            "Complete-line coverage": (
+                            "Complete pronunciation line coverage": (
                                 pronunciation_summary.complete_line_coverage
                             ),
                         }
@@ -3816,7 +3816,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                             value
                         ),
                         "Unique-word coverage": lambda value: _percentage(value),
-                        "Complete-line coverage": lambda value: _percentage(
+                        "Complete pronunciation line coverage": lambda value: _percentage(
                             value
                         ),
                     }
@@ -6806,7 +6806,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 help="Perfect/identical groups only; x = unrhymed, ? = unresolved.",
             )
             rhyme_metrics[1].metric(
-                "Ending coverage",
+                "Rhyme Ending Coverage",
                 _percentage(summary.ending_coverage),
                 help=(
                     f"{summary.analyzable_ending_count} of "
@@ -7351,6 +7351,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                         "Median matched intensity": row.median,
                         "Maximum matched intensity": row.maximum,
                         "Matched observations": row.observation_count,
+                        "Availability": row.availability.replace("_", " ").capitalize(),
                     }
                     for row in intensities
                 ]

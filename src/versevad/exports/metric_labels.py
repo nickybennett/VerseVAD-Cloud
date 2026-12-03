@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from versevad.measurement_definitions import MEASUREMENTS, PROFILE_MEASUREMENTS_BY_LEGACY
+
 
 _EXACT_LABELS = {
     "concreteness.mean": "Mean Concreteness",
@@ -53,7 +55,7 @@ def _pretty(value: object) -> str:
     return words
 
 
-def _statistic(metric_id: str, legacy_metric_id: str) -> str:
+def metric_statistic(metric_id: str, legacy_metric_id: str) -> str:
     raw = _slug(legacy_metric_id or metric_id)
     if raw in {"coverage", "token_coverage"} or raw.endswith("_token_coverage"):
         return "coverage"
@@ -90,7 +92,15 @@ def human_metric_label(
     module = _slug(module_id)
     metric = str(metric_id or "").strip()
     legacy = str(legacy_metric_id or "").strip()
-    statistic = _statistic(metric, legacy)
+    definition = MEASUREMENTS.get(metric) or PROFILE_MEASUREMENTS_BY_LEGACY.get(
+        (module, legacy)
+    )
+    statistic = metric_statistic(metric, legacy)
+    if definition is not None and (
+        not definition.resource_ids
+        or statistic not in {"coverage", "type_coverage", "sd", "cumulative"}
+    ):
+        return definition.display_label
     base = _dimension_base(dimension, category)
 
     if statistic == "coverage":
@@ -147,4 +157,4 @@ def human_metric_label(
     return label or _pretty(fallback or legacy_metric_id or metric_id)
 
 
-__all__ = ["human_metric_label"]
+__all__ = ["human_metric_label", "metric_statistic"]

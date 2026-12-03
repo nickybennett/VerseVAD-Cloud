@@ -510,6 +510,21 @@ class WorkspaceAnalysis:
     experiential_dynamics: ExperientialDynamicsResult | None = None
     performance: AnalysisPerformanceReport | None = None
 
+    @property
+    def request_configuration_id(self) -> str:
+        """Identify requested analytical settings independently of the input text."""
+        configuration = replace(
+            self.request,
+            project_name="",
+            title="",
+            original_text="",
+            text_id=None,
+            text_version_id=None,
+            analysis_cache_enabled=False,
+            performance_diagnostics=False,
+        )
+        return "workspace-request-v1:" + stable_fingerprint(configuration)
+
 
 @dataclass(frozen=True)
 class CoverageView:
@@ -3188,6 +3203,7 @@ def vad_part_of_speech_csv(workspace: WorkspaceAnalysis) -> bytes:
 
 
 def scholar_summary_csv(workspace: WorkspaceAnalysis) -> bytes:
+    from versevad.measurement_definitions import SOUND_DENOMINATORS
     fields = [
         "section",
         "lexicon",
@@ -4255,7 +4271,7 @@ def scholar_summary_csv(workspace: WorkspaceAnalysis) -> bytes:
                 ),
             ),
             (
-                "Resolved pronunciation coverage",
+                "Pronunciation Token Resolution Coverage",
                 summary.token_coverage,
                 "proportion",
                 (
@@ -4265,7 +4281,7 @@ def scholar_summary_csv(workspace: WorkspaceAnalysis) -> bytes:
                 "Unmatched and materially ambiguous observations remain missing.",
             ),
             (
-                "Complete-line coverage",
+                "Complete Pronunciation Line Coverage",
                 summary.complete_line_coverage,
                 "proportion",
                 (
@@ -4414,22 +4430,22 @@ def scholar_summary_csv(workspace: WorkspaceAnalysis) -> bytes:
             (
                 "Alliteration density",
                 summary.alliteration_density,
-                "proportion of supported lexical tokens",
-                "phonologically supported lexical tokens",
+                f"proportion of {SOUND_DENOMINATORS['alliteration_density']}",
+                SOUND_DENOMINATORS["alliteration_density"],
                 "Repeated initial consonant phonemes within physical lines.",
             ),
             (
                 "Assonance density",
                 summary.assonance_density,
-                "proportion of supported lexical tokens",
-                "phonologically supported lexical tokens",
+                f"proportion of {SOUND_DENOMINATORS['assonance_density']}",
+                SOUND_DENOMINATORS["assonance_density"],
                 "Repeated stressed-vowel phonemes within physical lines.",
             ),
             (
                 "Consonance density",
                 summary.consonance_density,
-                "proportion of consonant occurrences",
-                "resolved consonant phoneme occurrences",
+                f"proportion of {SOUND_DENOMINATORS['consonance_density']}",
+                SOUND_DENOMINATORS["consonance_density"],
                 "Repeated consonant phonemes within physical lines.",
             ),
         ):
@@ -5381,6 +5397,12 @@ def _build_detailed_export_zip(
                     "phrase_match_count": coverage.phrase_match_count,
                     "type_identity_rule": coverage.type_identity_rule,
                     "unit": item.unit,
+                    "denominator_kind": item.denominator_kind,
+                    "denominator_count": item.denominator_count,
+                    "numerator_count": item.numerator_count,
+                    "availability": item.availability,
+                    "distinct_matched_resource_entries": item.distinct_matched_resource_entries,
+                    "coverage_type_identity_rule": "normalized_surface",
                 }
             )
         fields = tuple(rows[0]) if rows else (
@@ -5710,11 +5732,7 @@ def _build_detailed_export_zip(
                     "value": row.value,
                     "unit": row.unit,
                     "observations": row.observation_count,
-                    "denominator": (
-                        f"{row.coverage.matched_token_count} matched tokens"
-                        if row.profile.weighting.value == "TOKEN"
-                        else f"{row.coverage.matched_type_count} matched types"
-                    ),
+                    "denominator": f"{row.denominator_count} {row.denominator_kind.replace('_', ' ')}",
                     "coverage": (
                         row.coverage.token_coverage
                         if row.profile.weighting.value == "TOKEN"
@@ -5726,7 +5744,7 @@ def _build_detailed_export_zip(
                         else "mean"
                     ),
                     "interpretive_level": "primary",
-                    "availability": "available" if row.value is not None else "unavailable",
+                    "availability": row.availability,
                     "note": metric_capabilities(row.module_id).primary_caution,
                 }
                 for row in selected_rows
@@ -6027,6 +6045,16 @@ def _build_detailed_export_zip(
             author=author,
             main_report_path=main_report_path,
             main_report_name="Analysis_Report.docx",
+            work_metadata={
+                workspace.document.text_id: {
+                    "source_text_sha256": workspace.document.text_sha256,
+                    "analysis_configuration_id": workspace.request_configuration_id,
+                    "preprocessing_configuration_id": (
+                        workspace.poem_document.configuration.configuration_id
+                        if workspace.poem_document else ""
+                    ),
+                }
+            },
         )
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as bundle:

@@ -83,11 +83,7 @@ def render_configurable_profile_table(
 
     records = []
     for row in rows:
-        per_100_unit = (
-            "per 100 matched tokens"
-            if row.profile.weighting.value == "TOKEN"
-            else "per 100 matched types"
-        )
+        per_100_unit = "per 100 included rating observations"
         records.append(
             {
                 "Source": row.source_label,
@@ -130,6 +126,8 @@ def render_configurable_profile_table(
                 "Per-100 Unit": per_100_unit,
                 "Mean Absolute Deviation from Poem Mean": row.average_deviation_from_mean,
                 "Observations": row.observation_count,
+                "Availability": row.availability.replace("_", " ").capitalize(),
+                "Denominator": f"{row.denominator_count} {row.denominator_kind.replace('_', ' ')}",
                 "Eligible Tokens": row.coverage.eligible_token_count,
                 "Matched Tokens": row.coverage.matched_token_count,
                 "Unmatched Tokens": row.coverage.unmatched_token_count,
@@ -148,7 +146,8 @@ def render_configurable_profile_table(
     frame = pd.DataFrame(records)
 
     primary = frame[
-        ["Source", "Metric", "Profile", "Primary Value", "Median", "Observations", "Unit"]
+        ["Source", "Metric", "Profile", "Primary Value", "Median", "Observations",
+         "Denominator", "Unit", "Availability"]
     ]
     render_dataframe(
         primary.style.format(
@@ -268,8 +267,8 @@ def render_configurable_profile_table(
                 st.caption(
                     "Above and below loads sum distance from the normalized 0.5 "
                     "midpoint; net retains direction and absolute combines both sides. "
-                    "Per-100 values use the matched token or type denominator named in "
-                    "the table. Raw rating totals are intentionally not reported."
+                    "Each per-100 value divides the load by the included rating observation "
+                    "count and multiplies by 100. One retained phrase contributes one rating."
                 )
 
     volatility = frame[frame["Mean Absolute Deviation from Poem Mean"].notna()]
@@ -286,9 +285,8 @@ def render_configurable_profile_table(
                 height=_height(len(volatility), 420),
             )
             st.caption(
-                "Mean absolute deviation is the average absolute distance from this "
-                "text's own mean. Population SD squares departures and therefore gives "
-                "more influence to large departures."
+                "Mean absolute deviation from the lexical mean. Observation order has no effect. "
+                "Population standard deviation gives more weight to larger departures."
             )
 
     with st.expander("Coverage, Exclusions, and Denominators", expanded=False):

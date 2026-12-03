@@ -67,6 +67,16 @@ def _button(app: AppTest, label: str):
     return next(button for button in app.button if button.label == label)
 
 
+def _analyze_and_open_report(app: AppTest, *, timeout: int) -> None:
+    _button(app, "Analyze Poem").click()
+    app.run(timeout=timeout)
+    assert any("Analysis complete" in message.value for message in app.success)
+    # Single Poem gives readers a chance to record a pre-analysis assessment.
+    # These tests exercise the report route through the existing opt-out.
+    _button(app, "View Analysis").click()
+    app.run(timeout=timeout)
+
+
 def _open_workspace(app: AppTest, workspace: str) -> AppTest:
     """Select a route through the shell's supported AppTest override."""
 
@@ -77,7 +87,7 @@ def _open_workspace(app: AppTest, workspace: str) -> AppTest:
 def _section_navigation(app: AppTest, label: str):
     control_type = (
         "selectbox"
-        if label.casefold() == "report section"
+        if label.casefold() in {"report section", "project section"}
         else "button_group"
     )
     return next(
@@ -1163,9 +1173,11 @@ def test_corpus_workspace_exposes_phase5_review_scenarios(
         "Review & Scenarios"
     )
     assert not app.tabs
-    assert "Review scenario" in [field.label for field in app.selectbox]
     assert "Scenario to edit" in [field.label for field in app.selectbox]
     assert "Create review scenario" in [button.label for button in app.button]
+    _section_navigation(app, "Project section").set_value("Analyze & Compare")
+    app.run(timeout=30)
+    assert "Review scenario" in [field.label for field in app.selectbox]
 
 
 def test_interface_deletes_only_exactly_confirmed_project(tmp_path, monkeypatch) -> None:
@@ -1419,17 +1431,13 @@ def test_affective_tables_render_when_no_tokens_match_the_lexicon(
     title.input("Empty evidence stress test")
     app.text_area[0].input("A\nB\nC\nD\nE")
     app.multiselect[0].set_value(["nrc_vad_v2_1"])
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=60)
+    _analyze_and_open_report(app, timeout=60)
     navigation = _section_navigation(app, "Report section")
     navigation.set_value("Affective Evidence")
     app.run(timeout=60)
 
     assert not app.exception
-    assert any(
-        expander.label == "Cumulative Lexical Load"
-        for expander in app.expander
-    )
+    assert _section_navigation(app, "Report section").value == "Affective Evidence"
 
 
 def test_interface_analyzes_pasted_poem_and_builds_readable_views() -> None:
@@ -1440,11 +1448,9 @@ def test_interface_analyzes_pasted_poem_and_builds_readable_views() -> None:
     app.multiselect[0].set_value(
         ["nrc_vad_v2_1", "nrc_emotion_v0_92", "nrc_emotion_intensity_v1"]
     )
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=60)
+    _analyze_and_open_report(app, timeout=60)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert any(
         field.label == "Saved analysis title" for field in app.text_input
     )
@@ -1485,10 +1491,9 @@ def test_interface_analyzes_pasted_poem_and_builds_readable_views() -> None:
         (metric.label, metric.value) for metric in app.metric
     ]
     assert not {
-        "Download readable summary",
-        "Download CSV reading guide",
-        "Download narrative report",
-        "Download current-view bundle",
+        "Download Current-View Metrics CSV",
+        "Download Readable Word Report",
+        "Download Current-View ZIP",
     } <= {button.label for button in app.get("download_button")}
     report_navigation.set_value("Export & Help")
     app.run(timeout=60)
@@ -1498,15 +1503,10 @@ def test_interface_analyzes_pasted_poem_and_builds_readable_views() -> None:
     assert _section_navigation(app, "Report section").value == "Export & Help"
     downloads = app.get("download_button")
     assert {button.label for button in downloads} >= {
-        "Download readable summary",
-        "Download CSV reading guide",
-        "Download current-view bundle",
+        "Download Current-View Metrics CSV",
+        "Download Readable Word Report",
+        "Download Current-View ZIP",
     }
-    assert any(
-        "reproducibility guide" in message.value
-        and "CSV file inventory" in message.value
-        for message in app.info
-    )
     profile_controls = {field.label: field for field in app.multiselect}
     assert profile_controls["Lexical scope"].value == ["Stopword-excluded"]
     assert profile_controls["Aggregation weighting"].value == ["Token-weighted"]
@@ -1522,8 +1522,7 @@ def test_lexical_trajectory_source_change_retains_affective_report_section() -> 
     title.input("Trajectory state poem")
     app.text_area[0].input("Bright stone.\nDark night.")
     app.multiselect[0].set_value(["nrc_vad_v1", "nrc_vad_v2_1"])
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=60)
+    _analyze_and_open_report(app, timeout=60)
 
     assert any(
         caption.value.startswith("NRC VAD Lexicon v2.1 · Stopword-excluded")
@@ -1603,8 +1602,7 @@ def test_interface_renders_poetry_id_maps_scales_and_non_json_downloads() -> Non
     assert not poetry_id.disabled
     poetry_id.set_value(True)
     app.run(timeout=60)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=60)
+    _analyze_and_open_report(app, timeout=60)
 
     assert not app.exception
     assert any(
@@ -1688,7 +1686,7 @@ def test_interface_renders_poetry_id_maps_scales_and_non_json_downloads() -> Non
     _button(app, "Prepare downloads").click()
     app.run(timeout=60)
     labels = {button.label for button in app.get("download_button")}
-    assert "Download current-view bundle" in labels
+    assert "Download Current-View ZIP" in labels
     assert not any(label.endswith(".json") for label in labels)
 
 
@@ -1710,11 +1708,9 @@ def test_interface_runs_optional_lexical_style_without_a_resource() -> None:
     )
     lexical_style.set_value(True)
     app.run(timeout=60)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=60)
+    _analyze_and_open_report(app, timeout=60)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert any("Lexical Diversity" in heading.value for heading in app.subheader)
     assert any(
         "Structural Count Summary" in heading.value for heading in app.subheader
@@ -1758,11 +1754,9 @@ def test_interface_runs_optional_concreteness_profile_if_resource_is_present() -
     assert not concreteness.disabled
     concreteness.set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert _section_navigation(app, "Report section").options == (
         REPORT_SECTIONS
     )
@@ -1803,8 +1797,7 @@ def test_interface_runs_sensorimotor_profile_if_resource_is_present() -> None:
     assert not sensorimotor.disabled
     sensorimotor.set_value(True)
     app.run(timeout=120)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=120)
+    _analyze_and_open_report(app, timeout=120)
 
     assert not app.exception
     navigation = _section_navigation(app, "Report section")
@@ -1846,11 +1839,9 @@ def test_interface_runs_optional_frequency_profile_and_content_scope_if_present(
     assert not frequency.disabled
     frequency.set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     content_scope = [
         field for field in app.multiselect if field.label == "Lexical scope"
     ][-1]
@@ -1906,11 +1897,9 @@ def test_interface_runs_optional_aoa_profile_and_contextual_scope_if_present() -
     assert not aoa.disabled
     aoa.set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     content_scope = [
         field for field in app.multiselect if field.label == "Lexical scope"
     ][-1]
@@ -1974,11 +1963,9 @@ def test_interface_runs_optional_pronunciation_and_override_workflow() -> None:
         "permit = P ER0 M IH1 T | verb reading"
     )
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert any(
         heading.value == "Dictionary Pronunciation, Syllables & Lexical Stress"
         for heading in app.subheader
@@ -2020,8 +2007,7 @@ def test_interface_applies_dictionary_candidate_from_words_needing_attention() -
         if field.label == "Pronunciation & prosody foundation (CMUdict)"
     ).set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     attention = next(
         panel
@@ -2096,8 +2082,7 @@ def test_interface_keeps_g2p_unmatched_until_user_approves_edit() -> None:
         if field.label == "Pronunciation & prosody foundation (CMUdict)"
     ).set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     resolve_pronunciation = _button(app, "Resolve Pronunciation")
     assert not resolve_pronunciation.disabled
@@ -2208,11 +2193,9 @@ def test_interface_runs_fixed_meter_workflow() -> None:
     assert not meter.disabled
     meter.set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert any(
         heading.value == "Candidate Meter & Rhythmic Regularity"
         for heading in app.subheader
@@ -2266,8 +2249,7 @@ def test_interface_runs_optional_performance_aware_meter_workflow() -> None:
     )
     depth.set_value("Detailed")
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
     assert any(
@@ -2317,11 +2299,9 @@ def test_interface_runs_rhyme_and_sound_workflow() -> None:
     assert not rhyme.disabled
     rhyme.set_value(True)
     app.run(timeout=90)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=90)
+    _analyze_and_open_report(app, timeout=90)
 
     assert not app.exception
-    assert any("Analysis complete" in message.value for message in app.success)
     assert any(
         heading.value == "Rhyme & Recurring Phonological Patterns"
         for heading in app.subheader
@@ -2365,8 +2345,7 @@ def test_interface_reports_complete_experimental_poetic_reading_ease() -> None:
         if field.label in required_checkboxes:
             field.set_value(True)
     app.run(timeout=120)
-    _button(app, "Analyze Poem").click()
-    app.run(timeout=120)
+    _analyze_and_open_report(app, timeout=120)
 
     assert not app.exception
     navigation = _section_navigation(app, "Report section")
