@@ -17,6 +17,9 @@ from versevad.ui.design import render_dataframe
 from versevad.workspace_profiles import workspace_profile_metrics
 
 
+PROFILE_TABLES_RUNTIME_VERSION = 1
+
+
 def selected_profile_metrics(
     workspace: WorkspaceAnalysis,
     selection: ProfileSelection,

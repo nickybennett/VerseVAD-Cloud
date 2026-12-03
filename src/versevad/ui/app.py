@@ -23,6 +23,7 @@ import versevad.db.repository as _repository_services
 import versevad.prosody.pronunciation as _pronunciation_services
 import versevad.ui.design as _design_services
 import versevad.ui.preferences as _preference_services
+from versevad.ui.profile_runtime import refresh_cached_profile_modules
 
 # The local source may be updated while a Streamlit server is still open.
 # Streamlit reruns this page but Python normally retains already imported
@@ -142,6 +143,8 @@ if _application_was_reloaded:
     ):
         if _module_name in sys.modules:
             importlib.reload(sys.modules[_module_name])
+
+refresh_cached_profile_modules()
 
 from versevad import __version__
 from versevad.application import (

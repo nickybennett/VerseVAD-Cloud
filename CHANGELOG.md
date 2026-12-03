@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Refresh outdated profile reporting modules on a live app update so Single
+  Poem can display availability and denominator metadata in an existing worker.
+
 - Standardized primary measurement definitions and completed NRC category
   records across configurable profiles. Zero association proportions and
   unavailable intensity means keep distinct representations.
