@@ -40,13 +40,15 @@ so the cloud entrypoint enables a safer policy:
 
 - every browser session receives an unguessable, separate SQLite database;
 - one visitor cannot list another visitor's projects through VerseVAD;
-- appearance choices remain in Streamlit session state instead of a shared
-  preference file; and
+- appearance uses the theme in the current URL, then the browser cookie as a
+  fallback. The hosted app does not read or write a shared preference file; and
 - Project/Corpus data may disappear after disconnect, app restart,
   redeployment, or hibernation.
 
 Users must download any corpus export they need to retain. Single Poem, Other
 Text, and Lexicon Explorer remain in-memory workflows.
+Personal Corpus is available when this checkout is launched as a local
+installation. It is excluded from the hosted app.
 
 ## Updating the private deployment
 
@@ -61,6 +63,8 @@ git push origin main
 ```
 
 The private dataset commit and cloud-only files remain on the private branch.
+Preserve the hosted appearance handling in the shared UI shell when merging.
+Run the Cloud entrypoint tests to verify theme refresh and local-only routing.
 Review merge conflicts carefully and confirm the remotes before every push:
 
 ```powershell

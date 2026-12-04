@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Restored Personal Corpus when the Cloud checkout is launched locally. The
+  hosted app still excludes this local-only workspace.
+- Restored per-browser appearance across hosted refreshes, with the URL theme
+  taking precedence over the browser cookie and no shared preference file.
+
 - Compare Poems now uses the Single Poem report layout, with a poem selector
   that keeps the current section and profiles. Optional side-by-side metrics
   remain available. Current View and Complete Audit exports use the same Word,

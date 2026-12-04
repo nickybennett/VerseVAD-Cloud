@@ -463,9 +463,9 @@ decimal places. JSON is not required.
 
 Classic, Dark, Lavender, Ocean, Crimson, and Forest are designed for high
 contrast in current Safari and Chrome. A local installation stores the chosen
-theme locally and reopens with it. Hosted persistence depends on browser cookie
-and storage policy and can be lost in private browsing or when site data is
-cleared.
+theme locally and reopens with it. The hosted app remembers the selected
+theme on refresh through the URL, and uses a browser cookie as a fallback.
+If neither is available, the hosted app opens in Classic.
 
 ## Privacy and resource boundaries
 

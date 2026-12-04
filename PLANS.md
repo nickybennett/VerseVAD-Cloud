@@ -1,5 +1,12 @@
 # VerseVAD Implementation Plan
 
+## Cloud regression repairs
+
+- [x] Restore the local-only Personal Corpus screen in this checkout without
+  adding it to hosted navigation.
+- [x] Restore the validated hosted appearance query parameter and cookie fallback.
+- [x] Add an entrypoint regression check for both deployment boundaries.
+
 ## Compare Poems report parity
 
 - [x] Use the Single Poem report sections, charts, and tables for each poem

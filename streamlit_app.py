@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import runpy
 import sys
+from importlib import reload
 from pathlib import Path
 
 
@@ -37,11 +38,22 @@ def _discard_incompatible_cached_modules() -> bool:
     return True
 
 
+def _refresh_cached_appearance() -> bool:
+    """Load the URL-aware shell if a live worker still holds the old code."""
+
+    module = sys.modules.get("versevad.ui.design")
+    if module is None or getattr(module, "CLOUD_APPEARANCE_URL_VERSION", 0) >= 1:
+        return False
+    reload(module)
+    return True
+
+
 def main() -> None:
     # Community Cloud can update the checked-out source without replacing the
     # long-lived Python worker. Remove only a provably incompatible cached
     # helper; ordinary widget reruns retain their normal module/session state.
     _discard_incompatible_cached_modules()
+    _refresh_cached_appearance()
 
     # The ordinary Windows and macOS launchers execute the source application
     # directly, so this private cloud-safety mode does not affect local installs.

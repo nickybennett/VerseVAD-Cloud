@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -14,6 +13,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
 from versevad import __version__
+from versevad.deployment import cloud_deployment_enabled
 from versevad.prosody import (
     MeterAnalysisMode,
     MeterInterpretationDepth,
@@ -31,6 +31,8 @@ from versevad.ui.preferences import (
 )
 
 _APPEARANCE_COOKIE_NAME = "versevad_appearance"
+_APPEARANCE_QUERY_PARAMETER_NAME = "appearance"
+CLOUD_APPEARANCE_URL_VERSION = 1
 
 CLASSIC_TOKENS = {
     "background": "#f6f3ed",
@@ -1508,16 +1510,30 @@ def bottom_collapsible_expander(
     return _contents()
 
 
-def _persist_appearance() -> None:
-    # Hosted deployments persist appearance per browser below. A shared server
-    # file would let one visitor's choice become another visitor's default.
-    if os.environ.get("VERSEVAD_CLOUD_DEPLOYMENT") != "1":
-        save_appearance(st.session_state["appearance_mode"])
+def _persist_appearance(hosted: bool | None = None) -> None:
+    if hosted is None:
+        hosted = cloud_deployment_enabled()
+    if hosted:
+        # A hard refresh can replace the session. Store only the validated
+        # theme name in the URL, never in a shared server preference file.
+        st.query_params[_APPEARANCE_QUERY_PARAMETER_NAME] = normalize_appearance(
+            st.session_state["appearance_mode"]
+        ).value
+        return
+    save_appearance(st.session_state["appearance_mode"])
 
 
 def _cloud_browser_appearance() -> AppearanceMode | None:
-    if os.environ.get("VERSEVAD_CLOUD_DEPLOYMENT") != "1":
+    if not cloud_deployment_enabled():
         return None
+    try:
+        query_appearance = appearance_from_browser_cookie(
+            st.query_params.get(_APPEARANCE_QUERY_PARAMETER_NAME)
+        )
+    except (AttributeError, KeyError, RuntimeError):
+        query_appearance = None
+    if query_appearance is not None:
+        return query_appearance
     try:
         return appearance_from_browser_cookie(
             st.context.cookies.get(_APPEARANCE_COOKIE_NAME)
@@ -1542,11 +1558,10 @@ def _appearance_cookie_html(appearance: AppearanceMode | str) -> str:
 def render_app_shell() -> tuple[str, AppearanceMode]:
     """Render the shared application header and return active workspace/theme."""
 
-    hosted = os.environ.get("VERSEVAD_CLOUD_DEPLOYMENT") == "1"
-    preferences = load_preferences()
+    hosted = cloud_deployment_enabled()
     initial_appearance = (
-        _cloud_browser_appearance()
-        or (AppearanceMode.CLASSIC if hosted else preferences.appearance)
+        (_cloud_browser_appearance() or AppearanceMode.CLASSIC)
+        if hosted else load_preferences().appearance
     )
     st.session_state.setdefault("appearance_mode", initial_appearance.value)
     st.session_state["appearance_mode"] = normalize_appearance(
@@ -1607,6 +1622,8 @@ def render_app_shell() -> tuple[str, AppearanceMode]:
                     options=[mode.value for mode in AppearanceMode],
                     key="appearance_mode",
                     on_change=_persist_appearance,
+                    # Callbacks run before the entrypoint sets its environment.
+                    args=(hosted,),
                     help=(
                         "Choose a persistent color theme. Appearance never "
                         "changes the analysis or publication-light exports."
