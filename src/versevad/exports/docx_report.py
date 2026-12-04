@@ -6,6 +6,7 @@ import csv
 import io
 import zipfile
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
@@ -1759,6 +1760,36 @@ def build_comprehensive_analysis_report(
         "Retain this Word report with its CSV files, manifests, file inventory, and reproducibility README. The DOCX is designed for reading; the audit bundle remains the authoritative machine-readable record."
     )
 
+    output = io.BytesIO()
+    document.save(output)
+    return _normalize_docx(output.getvalue())
+
+
+def combine_poem_analysis_reports(reports: Sequence[bytes]) -> bytes:
+    """Join reports made by the same VerseVAD template, in comparison order."""
+
+    if not reports:
+        raise ValueError("A combined report requires at least one poem.")
+    document = Document(io.BytesIO(reports[0]))
+    document.core_properties.title = "VerseVAD Poem Comparison"
+    relationship_namespace = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    for report in reports[1:]:
+        section = Document(io.BytesIO(report))
+        # The generated reports share their styles, numbering, page setup and
+        # footer. Do not silently copy a drawing or link without its part.
+        elements = [
+            element for element in section.element.body if element.tag != qn("w:sectPr")
+        ]
+        if any(
+            name.startswith(relationship_namespace)
+            for element in elements
+            for node in element.iter()
+            for name in node.attrib
+        ):
+            raise ValueError("Cannot combine a poem report with linked body content.")
+        document.add_page_break()
+        for element in elements:
+            document.element.body.insert_element_before(deepcopy(element), "w:sectPr")
     output = io.BytesIO()
     document.save(output)
     return _normalize_docx(output.getvalue())

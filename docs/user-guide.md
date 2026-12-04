@@ -217,18 +217,21 @@ dictionary evidence.
 3. Supply titles and texts.
 4. Choose one shared analysis profile and configure it as needed.
 5. Run the comparison.
-6. Choose global report profiles exactly as in Single Poem.
+6. Choose a **Report Section** and use **Poem to view** to switch texts.
+   The report uses the same tables, charts, and evidence as Single Poem.
+   Switching poems keeps the section and global profile settings.
+7. Expand **Side-by-Side Metrics** within a report section for a direct
+   comparison. **Range (Maximum − Minimum)** describes the spread across
+   available poem values. It is not a significance test. Within-poem standard
+   deviation describes variation among matched observations in that poem.
+8. In **Export & Help**, prepare a Current View or Complete Audit download.
+   Both include every poem. Current View applies the same selected section,
+   scope, and weighting to all poems.
 
-Tables place poems side by side. **Range (Maximum − Minimum)** is a descriptive
-spread across available poem values, not a significance test. Within-poem
-population SD remains poem-specific and can compare lexical dispersion when
-poems differ in length. Length-normalized midpoint-deviation values and
-mean-centered volatility are preferable to raw cumulative loads when length
-differs substantially.
-
-Comparison **Evidence & Diagnostics** is the audit layer: it exposes each
-metric's coverage, denominator, and methodological note without repeating the
-dashboard as another interpretation view.
+The Word download presents each poem's Single Poem report in input order.
+The master CSV uses the same fields with a distinct work ID for each poem.
+The ZIP follows the usual folder layout. Open `00_READ_ME/Poems.csv` to match
+titles to numbered folders and find each poem's individual report and evidence.
 
 ## Other Text
 

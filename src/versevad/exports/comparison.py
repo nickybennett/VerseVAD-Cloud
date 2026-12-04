@@ -5,6 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from collections.abc import Sequence
+from importlib import reload
+from typing import TYPE_CHECKING
 
 from versevad import __version__
 from versevad.analysis_profiles import (
@@ -23,11 +26,9 @@ from versevad.comparison import (
 )
 from versevad.exports.docx_report import build_comprehensive_analysis_report
 from versevad.exports.reproducibility import (
-    build_file_inventory,
     build_reproducibility_readme,
     methods_appendix_paragraphs,
 )
-from versevad.module_capabilities import CapabilityCategory, MODULE_CAPABILITIES
 from versevad.report_profile_overrides import (
     CONTENT_WORD_SCOPE_OVERRIDE_MODULES,
     canonical_module_id,
@@ -37,8 +38,11 @@ from versevad.report_profile_overrides import (
     profile_applies_to_module,
 )
 
+if TYPE_CHECKING:
+    from versevad.research_library import ResearchNote
 
-COMPARISON_EXPORT_API_VERSION = 1
+
+COMPARISON_EXPORT_API_VERSION = 2
 
 
 def _calculated_modules(analysis) -> tuple[str, ...]:
@@ -99,7 +103,9 @@ def _comparison_report_family(metric_id: str) -> str:
     return _dashboard_section(metric_id)
 
 
-def _csv_rows_bytes(rows: list[dict[str, str]]) -> bytes:
+def _csv_rows_bytes(
+    rows: list[dict[str, str]], *, preserve_field_order: bool = False,
+) -> bytes:
     if not rows:
         return b""
     preferred = (
@@ -115,7 +121,10 @@ def _csv_rows_bytes(rows: list[dict[str, str]]) -> bytes:
         "categorical_summary",
         "note",
     )
-    fields = [field for field in preferred if any(field in row for row in rows)]
+    fields = (
+        [] if preserve_field_order
+        else [field for field in preferred if any(field in row for row in rows)]
+    )
     fields.extend(
         field
         for field in dict.fromkeys(field for row in rows for field in row)
@@ -573,229 +582,166 @@ def export_poem_comparison_set_bundle(
     export_mode: str,
     visible_section: str = "",
     module_scope_overrides: frozenset[str] = frozenset(),
+    active_annotation_scope: str = "",
+    use_cache: bool = True,
+    notes: Sequence[ResearchNote] = (),
+    include_note_metadata: bool = False,
 ) -> bytes:
-    """Package selected or complete comparison profiles with an inventory."""
+    """Package the same report and evidence as Single Poem, once per work."""
 
+    from versevad.application import detailed_export_zip
+    from versevad.exports.archive_contract import read_analysis_report, read_master_metrics
+    from versevad.exports import canonical_schema, docx_report
+    from versevad.exports.measurement_reference import PROFILE_STATISTICS_PATH
+
+    # A running worker can retain exporter dependencies across a source update.
+    if getattr(canonical_schema, "RETAINED_RECORDS_API_VERSION", 0) < 1:
+        reload(canonical_schema)
+    if not hasattr(docx_report, "combine_poem_analysis_reports"):
+        reload(docx_report)
     if export_mode not in {"current_view", "complete_audit"}:
         raise ValueError(f"Unknown export mode: {export_mode}")
-    overridden_modules = (
-        overrides_for_report_section(visible_section, module_scope_overrides)
-        if export_mode == "current_view"
-        else frozenset()
-    )
+
+    reports: list[bytes] = []
+    records: list[dict[str, str]] = []
+    profile_statistics: list[dict[str, str]] = []
+    poem_index: list[dict[str, str]] = []
+    work_metadata: dict[str, dict[str, str]] = {}
+    organized_members: dict[str, bytes] = {}
+    files: dict[str, bytes] = {}
+    used_work_ids: set[str] = set()
+    for position, analysis in enumerate(comparison_set.analyses, start=1):
+        poem_folder = f"Poem_{position:02d}"
+        document = analysis.document
+        work_id = document.text_id
+        if work_id in used_work_ids:
+            # The same retained text can appear twice in the workspace.
+            work_id = f"{work_id}:{poem_folder}"
+        used_work_ids.add(work_id)
+        author = getattr(analysis.request, "author", "")
+        poem_index.append({
+            "folder": poem_folder,
+            "title": document.title,
+            "work_id": work_id,
+            "source_work_id": document.text_id,
+            "text_version_id": document.text_version_id,
+        })
+        work_metadata[work_id] = {
+            "source_text_sha256": document.text_sha256,
+            "analysis_configuration_id": analysis.request_configuration_id,
+            "preprocessing_configuration_id": (
+                analysis.poem_document.configuration.configuration_id
+                if analysis.poem_document else ""
+            ),
+        }
+        poem_bundle = detailed_export_zip(
+            analysis,
+            use_cache=use_cache,
+            profile_selection=selection,
+            export_mode=export_mode,
+            visible_section=visible_section,
+            workspace_label="Compare Poems",
+            active_annotation_scope=active_annotation_scope,
+            active_preset="Shared comparison profile",
+            author=author,
+            module_scope_overrides=tuple(sorted(module_scope_overrides)),
+        )
+        with zipfile.ZipFile(io.BytesIO(poem_bundle)) as archive:
+            reports.append(read_analysis_report(archive))
+            rows = csv.DictReader(io.StringIO(read_master_metrics(archive).decode("utf-8-sig")))
+            for row in rows:
+                row.update(
+                    analysis_id=comparison_set.comparison_set_id,
+                    analysis_mode="compare_poems",
+                    work_id=work_id,
+                )
+                records.append(row)
+            for path in archive.namelist():
+                content = archive.read(path)
+                folder, relative_path = path.split("/", 1)
+                organized_members[f"{folder}/{poem_folder}/{relative_path}"] = content
+                if path == PROFILE_STATISTICS_PATH:
+                    rows = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+                    for row in rows:
+                        row.update(
+                            analysis_id=comparison_set.comparison_set_id,
+                            work_id=work_id,
+                        )
+                        profile_statistics.append(row)
+                elif path == "05_REPRODUCIBILITY/Legacy_Resource_Manifest.csv":
+                    # Shared analytical configuration, with each original
+                    # manifest still available under the poem's folder.
+                    files.setdefault("resource_manifest.csv", content)
+
+    organized_members["00_READ_ME/Poems.csv"] = _csv_rows_bytes(poem_index)
+    if profile_statistics:
+        organized_members[PROFILE_STATISTICS_PATH] = _csv_rows_bytes(
+            profile_statistics, preserve_field_order=True,
+        )
+    title = "; ".join(poem["title"] for poem in poem_index)
+    report = docx_report.combine_poem_analysis_reports(reports)
+    if notes:
+        from versevad.exports.research_notes import (
+            append_research_notes_to_docx,
+            research_notes_csv,
+            research_notes_markdown,
+        )
+
+        report = append_research_notes_to_docx(
+            report, notes, include_metadata=include_note_metadata,
+        )
+        organized_members["research_notes.csv"] = research_notes_csv(
+            notes, include_metadata=include_note_metadata,
+        )
+        organized_members["research_notes.md"] = research_notes_markdown(
+            notes, include_metadata=include_note_metadata,
+        )
+    files["Analysis_Report.docx"] = report
+    overridden_modules = overrides_for_report_section(visible_section, module_scope_overrides)
     profiles = (
         effective_profiles(selection, overridden_modules)
         if export_mode == "current_view"
         else tuple(
             AnalysisProfile(scope, weighting)
-            for scope in SCOPE_ORDER
-            for weighting in WEIGHTING_ORDER
+            for scope in SCOPE_ORDER for weighting in WEIGHTING_ORDER
         )
     )
-    view_ids = {
-        LexicalScope.ALL_LEXICAL: "all_matched",
-        LexicalScope.STOPWORD_EXCLUDED: "stopwords_excluded",
-        LexicalScope.CONTENT_WORDS: "content_words",
-    }
-    files: dict[str, bytes] = {}
-    report_csvs: list[tuple[str, bytes]] = []
-    for profile in profiles:
-        stem = profile.id.casefold()
-        view = view_ids[profile.scope]
-        weighting = profile.weighting.value.casefold()
-        profile_csv = export_poem_comparison_set_csv(
-            comparison_set,
-            analysis_view=view,
-            weighting=weighting,
-            report_section=(visible_section if export_mode == "current_view" else ""),
-            include_fixed=False,
-            profile_selection=(selection if export_mode == "current_view" else None),
-            module_scope_overrides=overridden_modules,
-        )
-        files[f"comparison_{stem}.csv"] = profile_csv
-        report_csvs.append((profile.label, profile_csv))
-        files[f"comparison_{stem}.docx"] = export_poem_comparison_set_docx(
-            comparison_set,
-            analysis_view=view,
-            weighting=weighting,
-            report_section=(visible_section if export_mode == "current_view" else ""),
-            include_fixed=False,
-            profile_selection=(selection if export_mode == "current_view" else None),
-            module_scope_overrides=overridden_modules,
-        )
-    first_profile = profiles[0] if profiles else AnalysisProfile(
-        LexicalScope.STOPWORD_EXCLUDED,
-        WEIGHTING_ORDER[0],
-    )
-    fixed_view = view_ids[first_profile.scope]
-    fixed_weighting = first_profile.weighting.value.casefold()
-    fixed_rows = comparison_set_rows(
-        comparison_set,
-        analysis_view=fixed_view,
-        weighting=fixed_weighting,
-    )
-    fixed_csv = export_poem_comparison_set_csv(
-        comparison_set,
-        analysis_view=fixed_view,
-        weighting=fixed_weighting,
-        report_section=(visible_section if export_mode == "current_view" else ""),
-        include_configurable=False,
-        include_fixed=True,
-    )
-    if len(fixed_csv.decode("utf-8-sig").splitlines()) > 1:
-        files["comparison_fixed_profiles.csv"] = fixed_csv
-        report_csvs.append(("Fixed-profile metrics", fixed_csv))
-        files["comparison_fixed_profiles.docx"] = export_poem_comparison_set_docx(
-            comparison_set,
-            analysis_view=fixed_view,
-            weighting=fixed_weighting,
-            report_section=(visible_section if export_mode == "current_view" else ""),
-            include_configurable=False,
-            include_fixed=True,
-        )
-    report_files = _comparison_report_files(tuple(report_csvs))
-    exception_descriptions = override_descriptions(selection, overridden_modules)
-    if exception_descriptions:
-        files["module_scope_overrides.csv"] = _csv_rows_bytes(
-            [
-                {
-                    "module_id": module_id,
-                    "scope_override": "Content words only",
-                    "weighting": ", ".join(
-                        weighting.label for weighting in selection.weightings
-                    ),
-                    "note": "The global lexical scope remains unchanged.",
-                }
-                for module_id in sorted(overridden_modules)
-            ]
-        )
-    report_title = "; ".join(
-        analysis.request.title or f"Poem {position}"
-        for position, analysis in enumerate(comparison_set.analyses, start=1)
-    )
-    source_sha256 = "; ".join(
-        analysis.document.text_sha256 for analysis in comparison_set.analyses
-    )
-    first_analysis = comparison_set.analyses[0]
-    files["VerseVAD_comprehensive_comparison_report.docx"] = (
-        build_comprehensive_analysis_report(
-            export_files=report_files,
-            text_title=f"Comparison set: {report_title}",
-            author="; ".join(
-                dict.fromkeys(
-                    filter(
-                        None,
-                        (
-                            getattr(analysis.request, "author", "")
-                            for analysis in comparison_set.analyses
-                        ),
-                    )
-                )
-            ),
-            export_mode=export_mode,
-            visible_section=(
-                visible_section
-                if export_mode == "current_view"
-                else "Complete Audit"
-            ),
-            workspace_label="Compare Poems",
-            text_id=comparison_set.comparison_set_id,
-            result_id=comparison_set.comparison_set_id,
-            source_sha256=source_sha256,
-            analysis_profiles=tuple(profile.label for profile in profiles),
-            profile_exceptions=exception_descriptions,
-            active_preset="Shared comparison profile",
-            software_version=__version__,
-            warnings=(
-                "Ranges are descriptive maximum-minus-minimum comparisons, not significance tests.",
-                "Missing values remain missing; compare coverage and denominators before interpretation.",
-            ),
-            resources=tuple(
-                dict.fromkeys(
-                    result.lexicon_metadata.display_name
-                    for result in first_analysis.results
-                )
-            ),
-            methods_reproducibility=methods_appendix_paragraphs(
-                profiles,
-                source_sha256=source_sha256,
-            ),
-            calculated_modules=_calculated_modules(first_analysis),
-        )
-    )
-    selected_ids = ", ".join(profile.id for profile in profiles)
     files["REPRODUCIBILITY_README.txt"] = build_reproducibility_readme(
         export_mode=export_mode,
         workspace="Compare Poems",
         report_section=visible_section,
         analysis_id=comparison_set.comparison_set_id,
-        title=report_title,
-        source_sha256=source_sha256,
+        title=title,
+        source_sha256="; ".join(
+            analysis.document.text_sha256 for analysis in comparison_set.analyses
+        ),
         visible_profiles=selection.profiles,
         included_profiles=profiles,
-        active_preset="shared comparison profile",
+        active_preset="Shared comparison profile",
         preprocessing=(
-            "Every poem used the same retained preprocessing and analytical configuration.",
-            "Poem texts were not concatenated; within-poem statistics remain distinct.",
+            "All poems use the same analytical design. Each poem was analyzed independently.",
         ),
-        resources=tuple(
-            result.lexicon_metadata.display_name
-            for result in first_analysis.results
-        ),
+        resources=tuple(dict.fromkeys(row["resource_label"] for row in records if row["resource_label"])),
         context=(
-            f"Comparison contains {len(comparison_set.analyses)} poems.",
+            "Poems.csv identifies each poem and the folder with its original tables.",
             "Ranges are descriptive maximum-minus-minimum values, not significance tests.",
         ),
-        overrides=exception_descriptions,
-        included_fixed_modules=tuple(
-            module_id
-            for module_id, capability in MODULE_CAPABILITIES.items()
-            if capability.category is CapabilityCategory.FIXED_PROFILE
-            and any(
-                row.metric_id.startswith(module_id + ".")
-                for row in fixed_rows
-            )
+        overrides=(
+            override_descriptions(selection, overridden_modules)
+            if export_mode == "current_view" else ()
         ),
     )
-    files["FILE_INVENTORY.txt"] = b""
-    for _attempt in range(3):
-        files["FILE_INVENTORY.txt"] = build_file_inventory(
-            files,
-            export_mode=export_mode,
-            profile_ids=selected_ids,
-        )
-    from versevad.exports.canonical_schema import standardize_export_files
-
-    files = standardize_export_files(
+    files = canonical_schema.standardize_export_files(
         files,
         analysis_mode="compare_poems",
         export_mode=export_mode,
         analysis_id=comparison_set.comparison_set_id,
-        title=report_title,
-        author="; ".join(
-            dict.fromkeys(
-                filter(
-                    None,
-                    (
-                        getattr(analysis.request, "author", "")
-                        for analysis in comparison_set.analyses
-                    ),
-                )
-            )
-        ),
-        main_report_path="VerseVAD_comprehensive_comparison_report.docx",
-        work_metadata={
-            analysis.document.text_id: {
-                "source_text_sha256": analysis.document.text_sha256,
-                "analysis_configuration_id": analysis.request_configuration_id,
-                "preprocessing_configuration_id": (
-                    analysis.poem_document.configuration.configuration_id
-                    if analysis.poem_document else ""
-                ),
-            }
-            for analysis in comparison_set.analyses
-        },
-        main_report_name="Comparison_Report.docx",
+        title=title,
+        main_report_path="Analysis_Report.docx",
+        main_report_name="Analysis_Report.docx",
+        work_metadata=work_metadata,
+        retained_records=records,
+        organized_members=organized_members,
     )
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Compare Poems now uses the Single Poem report layout, with a poem selector
+  that keeps the current section and profiles. Optional side-by-side metrics
+  remain available. Current View and Complete Audit exports use the same Word,
+  master CSV, and audit structure for every poem in the set.
+
 - Refresh outdated profile reporting modules on a live app update so Single
   Poem can display availability and denominator metadata in an existing worker.
 

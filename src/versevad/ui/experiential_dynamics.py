@@ -17,6 +17,8 @@ from versevad.experiential_dynamics import (
     score_assessment,
 )
 
+EXPERIENTIAL_PANEL_RUNTIME_VERSION = 1
+
 
 def _render_poem(title: str, original_text: str) -> None:
     st.markdown("#### Poem")
@@ -76,7 +78,11 @@ def render_experiential_assessment(
                         format_func=lambda item, q=question: (
                             f"{item} — {q.options[item - 1]}"
                         ),
-                        key=f"experiential_dynamics_response_{question.item_id}",
+                        key=(
+                            f"{key_prefix}_response_{question.item_id}"
+                            if key_prefix.startswith("compare_")
+                            else f"experiential_dynamics_response_{question.item_id}"
+                        ),
                         label_visibility="collapsed",
                     )
                     if value is not None:
@@ -195,6 +201,7 @@ def render_experiential_panel(
     original_text: str,
     measurements: ExperientialDynamicsMeasurements | None,
     result: ExperientialDynamicsResult | None,
+    key_prefix: str = "experiential_dynamics",
 ) -> ExperientialDynamicsResult | None:
     """Render the post-analysis entry point or one completed result."""
 
@@ -217,12 +224,13 @@ def render_experiential_panel(
         "your structured impression of the poem as a whole. Because the report "
         "has already been exposed, this record will be labelled Post-analysis."
     )
-    if not st.session_state.get("experiential_dynamics_post_assessment_open", False):
+    open_key = f"{key_prefix}_post_assessment_open"
+    if not st.session_state.get(open_key, False):
         if st.button(
             "Complete Experiential Dynamics Assessment",
-            key="experiential_dynamics_open_post_assessment",
+            key=f"{key_prefix}_open_post_assessment",
         ):
-            st.session_state["experiential_dynamics_post_assessment_open"] = True
+            st.session_state[open_key] = True
             st.rerun()
         return None
     return render_experiential_assessment(
@@ -230,7 +238,7 @@ def render_experiential_panel(
         original_text=original_text,
         measurements=measurements,
         assessment_timing=AssessmentTiming.POST_ANALYSIS,
-        key_prefix="experiential_dynamics_post",
+        key_prefix=f"{key_prefix}_post",
     )
 
 

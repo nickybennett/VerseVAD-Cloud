@@ -33,6 +33,7 @@ from versevad.measurement_definitions import DEFINITION_VERSION, MEASUREMENTS, P
 
 
 EXPORT_SCHEMA_VERSION = "3.0"
+RETAINED_RECORDS_API_VERSION = 1
 MASTER_METRICS_PATH = "03_MASTER_DATA/Master_Metrics.csv"
 EXPORT_METADATA_PATH = "05_REPRODUCIBILITY/Export_Metadata.csv"
 
@@ -1381,11 +1382,15 @@ def standardize_export_files(
     main_report_path: str,
     main_report_name: str,
     work_metadata: Mapping[str, Mapping[str, str]] | None = None,
+    retained_records: Sequence[Mapping[str, str]] | None = None,
+    organized_members: Mapping[str, bytes] | None = None,
 ) -> dict[str, bytes]:
     """Return the shared schema-v3 archive layout around retained exporter data."""
 
     source_files = dict(files)
-    if analysis_mode in {"single_poem", "other_text"}:
+    if retained_records is not None:
+        records = [dict(row) for row in retained_records]
+    elif analysis_mode in {"single_poem", "other_text"}:
         records = canonical_records_from_single(
             source_files,
             analysis_id=analysis_id,
@@ -1535,6 +1540,16 @@ def standardize_export_files(
             csv_bytes=_csv_bytes,
         )
     organized.update(reference_tables(_csv_bytes))
+    for path, content in (organized_members or {}).items():
+        if path in organized:
+            raise ValueError(f"Duplicate organized archive member: {path}")
+        organized[path] = content
+    if "00_READ_ME/Poems.csv" in organized:
+        organized["00_READ_ME/START_HERE.txt"] += (
+            b"\nPoems.csv maps each Poem_XX folder to its title and work ID.\n"
+            b"Analysis_Report.docx contains the full report for each poem in that order.\n"
+            b"Files in each Poem_XX subfolder are the corresponding Single Poem exports.\n"
+        )
     organized[FIELD_PATH] = field_dictionary(organized, _csv_bytes)
 
     # The manifest is built last and is itself intentionally omitted from its

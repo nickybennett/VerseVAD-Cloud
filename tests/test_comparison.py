@@ -8,7 +8,9 @@ import pandas as pd
 import pyarrow as pa
 
 from versevad.analysis.phase2 import analyze_lexicon, compare_lexicons
-from versevad.application import AnalysisRequest, WorkspaceAnalysis
+from versevad.application import AnalysisRequest, WorkspaceAnalysis, detailed_export_zip
+from versevad.exports.archive_contract import read_analysis_report, read_master_metrics
+from scripts.validate_complete_audit import validate
 from versevad.comparison import (
     PoemComparisonSet,
     PoemComparisonSetRow,
@@ -366,29 +368,67 @@ def test_comparison_set_exports_are_long_form_without_pairwise_differences(
     assert "Comparison set: Poem A, Poem B, Poem C" in document_xml
 
 
-def test_comparison_set_complete_audit_contains_principal_word_report(
+@pytest.mark.parametrize(
+    ("mode", "section"),
+    [("complete_audit", ""), ("current_view", "Affective Evidence")],
+)
+def test_comparison_set_audit_has_single_poem_report_and_metrics_for_each_work(
     poem_comparison_set,
+    mode,
+    section,
+    tmp_path,
 ) -> None:
     bundle = export_poem_comparison_set_bundle(
         poem_comparison_set,
         selection=ProfileSelection(),
-        export_mode="complete_audit",
+        export_mode=mode,
+        visible_section=section,
     )
+    path = tmp_path / "comparison.zip"
+    path.write_bytes(bundle)
+    assert validate(path) == []
 
     with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
         names = set(archive.namelist())
-        assert "01_REPORTS/Comparison_Report.docx" in names
+        assert "01_REPORTS/Analysis_Report.docx" in names
         assert "01_REPORTS/Coverage_and_Data_Quality.docx" in names
         assert "03_MASTER_DATA/Master_Metrics.csv" in names
+        assert "03_MASTER_DATA/Profile_Statistics.csv" in names
         assert "03_MASTER_DATA/Comparison_Summary.csv" in names
         assert "05_REPRODUCIBILITY/REPRODUCIBILITY_README.txt" in names
-        document_xml = archive.read(
-            "01_REPORTS/Comparison_Report.docx"
+        document_bytes = read_analysis_report(archive)
+        master = list(csv.DictReader(io.StringIO(read_master_metrics(archive).decode("utf-8-sig"))))
+        poem_index = list(
+            csv.DictReader(io.StringIO(archive.read("00_READ_ME/Poems.csv").decode("utf-8-sig")))
         )
-    with zipfile.ZipFile(io.BytesIO(document_xml)) as report_archive:
+        assert {row["work_id"] for row in master} == {
+            row["work_id"] for row in poem_index
+        }
+        for entry, analysis in zip(poem_index, poem_comparison_set.analyses, strict=True):
+            expected = detailed_export_zip(
+                analysis, profile_selection=ProfileSelection(),
+                export_mode=mode, visible_section=section,
+            )
+            with zipfile.ZipFile(io.BytesIO(expected)) as single:
+                # Check exact fields and values on the retained canonical rows.
+                single_master = list(csv.DictReader(io.StringIO(read_master_metrics(single).decode("utf-8-sig"))))
+                for row in single_master:
+                    row.update(
+                        analysis_id=poem_comparison_set.comparison_set_id,
+                        analysis_mode="compare_poems",
+                        work_id=entry["work_id"],
+                    )
+                assert [row for row in master if row["work_id"] == entry["work_id"]] == single_master
+                for path in single.namelist():
+                    folder, basename = path.split("/", 1)
+                    assert f"{folder}/{entry['folder']}/{basename}" in names
+    with zipfile.ZipFile(io.BytesIO(document_bytes)) as report_archive:
         report_xml = report_archive.read("word/document.xml").decode("utf-8")
-    assert "Complete Audit Report" in report_xml
-    assert "Comparison set: Poem A; Poem B; Poem C" in report_xml
+    for entry in poem_index:
+        assert entry["title"] in report_xml
+    assert report_xml.count(
+        "Complete Audit Report" if mode == "complete_audit" else "Current View Report"
+    ) >= len(poem_index)
 
 
 def test_comparison_current_view_scope_exception_replaces_only_emotion_profiles(

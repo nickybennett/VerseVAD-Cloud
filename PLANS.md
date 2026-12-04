@@ -1,5 +1,13 @@
 # VerseVAD Implementation Plan
 
+## Compare Poems report parity
+
+- [x] Use the Single Poem report sections, charts, and tables for each poem
+  in a shared-design comparison. Keep side-by-side metrics optional.
+- [x] Generate Current View and Complete Audit bundles with one report and
+  canonical evidence set per poem, indexed by work ID.
+- [x] Document the poem selector and comparison downloads in the user guide.
+
 ## Completed alphabetic-number lexicon eligibility policy
 
 - [x] Separate linguistic `NUM` tagging from downstream lexicon eligibility so

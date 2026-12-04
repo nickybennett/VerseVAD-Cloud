@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import os
-import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -33,9 +31,6 @@ from versevad.comparison import (
 from versevad.exports.comparison import (
     export_poem_comparison_csv,
     export_poem_comparison_docx,
-    export_poem_comparison_set_csv,
-    export_poem_comparison_set_bundle,
-    export_poem_comparison_set_selected_csv,
 )
 from versevad.models import PhrasePolicy
 from versevad.module_capabilities import fixed_profile_notice
@@ -94,11 +89,8 @@ from versevad.analysis_profiles import (
     display_profile_order,
     primary_display_profile,
 )
-from versevad.ui.profile_controls import render_report_profile_controls
-from versevad.ui.module_scope_overrides import (
-    active_override_modules,
-    render_override_controls_for_groups,
-)
+from versevad.ui.profile_controls import ReportProfileState
+from versevad.ui.module_scope_overrides import active_override_modules
 from versevad.report_profile_overrides import (
     CONTENT_WORD_SCOPE_OVERRIDE_MODULES,
     canonical_module_id,
@@ -1260,6 +1252,7 @@ def _add_comparison_poem() -> None:
     st.session_state[f"compare_{poem_id}_title"] = f"Poem {len(poem_ids)}"
     st.session_state[f"compare_{poem_id}_text"] = ""
     st.session_state.pop("poem_comparison_set", None)
+    st.session_state.pop("compare_prepared_exports", None)
 
 
 def _remove_comparison_poem(poem_id: str) -> None:
@@ -1271,6 +1264,7 @@ def _remove_comparison_poem(poem_id: str) -> None:
     for suffix in ("title", "text", "upload", "upload_error"):
         st.session_state.pop(f"compare_{poem_id}_{suffix}", None)
     st.session_state.pop("poem_comparison_set", None)
+    st.session_state.pop("compare_prepared_exports", None)
 
 
 def _clear_comparison_set() -> None:
@@ -1280,6 +1274,8 @@ def _clear_comparison_set() -> None:
         st.session_state.pop(f"compare_{poem_id}_upload", None)
         st.session_state.pop(f"compare_{poem_id}_upload_error", None)
     st.session_state.pop("poem_comparison_set", None)
+    st.session_state.pop("compare_prepared_exports", None)
+    st.session_state.pop("compare_loaded_evidence_signature", None)
     st.session_state.pop("compare_results_pronunciation_overrides", None)
     st.session_state.pop("_pending_compare_pronunciation_overrides", None)
     st.session_state.pop("_compare_reanalyze_requested", None)
@@ -1783,8 +1779,6 @@ def _render_comparison_set_panel(
         }.get(panel, ())
         for module_id in fixed_modules:
             st.caption(fixed_profile_notice(module_id))
-        if panel == "Pronunciation, Syllables & Stress":
-            _render_comparison_pronunciation_review(comparison_set)
         if panel_rows.empty:
             st.info(
                 "No compatible evidence is available for this comparison set "
@@ -1866,33 +1860,13 @@ def _render_comparison_set_panel(
             )
 
 
-def _render_comparison_set_results(
+def render_side_by_side_metrics(
     comparison_set: PoemComparisonSet,
+    report_section: str,
+    profile_state: ReportProfileState,
 ) -> None:
-    report_section = st.selectbox(
-        "Report Section",
-        options=_REPORT_SECTIONS,
-        key="comparison_set_report_section",
-    )
-    if report_section != "Export & Help":
-        st.session_state["comparison_set_last_analytical_section"] = report_section
-    profile_state = render_report_profile_controls("compare_poems")
-    override_groups = {
-        "Affective Evidence": ("emotion",),
-        "Lexical Character, Imagery & Embodiment": (
-            "concreteness",
-            "sensorimotor",
-            "frequency",
-            "aoa",
-        ),
-    }.get(report_section, ())
-    if override_groups:
-        with st.expander("Module-Specific Scope Overrides", expanded=False):
-            render_override_controls_for_groups(
-                "compare_poems",
-                override_groups,
-                profile_state.selection,
-            )
+    """Supplement the shared poem report with like-for-like comparisons."""
+
     overridden_modules = active_override_modules("compare_poems")
     view_ids = {
         LexicalScope.ALL_LEXICAL: "all_matched",
@@ -2110,169 +2084,6 @@ def _render_comparison_set_results(
             height=min(560, 76 + len(diagnostic_rows) * 35),
         )
         return
-
-    if report_section == "Export & Help":
-        from versevad.exports.research_notes import (
-            append_research_notes_to_docx,
-            research_notes_csv,
-        )
-        from versevad.ui.research import render_note_export_options
-
-        st.subheader("Export & Help")
-        export_mode_label = st.radio(
-            "Export mode",
-            options=("Export Current View", "Export Complete Audit"),
-            horizontal=True,
-            key="comparison_set_export_mode_current",
-        )
-        export_mode = (
-            "current_view"
-            if export_mode_label == "Export Current View"
-            else "complete_audit"
-        )
-        visible_section = str(
-            st.session_state.get(
-                "comparison_set_last_analytical_section",
-                "Overview",
-            )
-        )
-        if export_mode == "current_view":
-            export_sections = tuple(
-                section for section in _REPORT_SECTIONS if section != "Export & Help"
-            )
-            visible_section = st.selectbox(
-                "Report section to export",
-                options=export_sections,
-                index=(
-                    export_sections.index(visible_section)
-                    if visible_section in export_sections
-                    else 0
-                ),
-                key="comparison_set_export_section",
-            )
-        selected_notes, include_note_metadata = render_note_export_options(
-            "Compare Poems",
-            key_prefix="comparison_set_export_notes",
-        )
-        export_signature = (
-            comparison_set.comparison_set_id,
-            export_mode,
-            visible_section,
-            tuple(profile.id for profile in profile_state.selection.profiles),
-            tuple(sorted(overridden_modules)),
-            tuple(
-                (note.note_id, note.updated_at)
-                for note in selected_notes
-            ),
-            include_note_metadata,
-        )
-        prepared_key = "prepared_comparison_set_exports"
-        prepared_exports = st.session_state.get(prepared_key)
-        if st.button(
-            "Prepare downloads",
-            type="primary",
-            key="prepare_comparison_set_exports",
-        ):
-            with st.spinner("Preparing CSV, Word, and reproducibility files..."):
-                csv_content = export_poem_comparison_set_selected_csv(
-                    comparison_set,
-                    selection=profile_state.selection,
-                    export_mode=export_mode,
-                    visible_section=visible_section,
-                    module_scope_overrides=overridden_modules,
-                )
-                bundle_content = export_poem_comparison_set_bundle(
-                    comparison_set,
-                    selection=profile_state.selection,
-                    export_mode=export_mode,
-                    visible_section=visible_section,
-                    module_scope_overrides=overridden_modules,
-                )
-                with zipfile.ZipFile(io.BytesIO(bundle_content)) as archive:
-                    docx_content = archive.read(
-                        "01_REPORTS/Comparison_Report.docx"
-                    )
-                    csv_content = archive.read(
-                        "03_MASTER_DATA/Master_Metrics.csv"
-                    )
-                docx_content = append_research_notes_to_docx(
-                    docx_content,
-                    selected_notes,
-                    include_metadata=include_note_metadata,
-                )
-                prepared_exports = {
-                    "signature": export_signature,
-                    "csv": csv_content,
-                    "report": docx_content,
-                    "bundle": bundle_content,
-                }
-                st.session_state[prepared_key] = prepared_exports
-        if not (
-            isinstance(prepared_exports, dict)
-            and prepared_exports.get("signature") == export_signature
-        ):
-            st.caption(
-                "Downloads are generated on demand so larger comparisons do not "
-                "rebuild reports during ordinary interface interactions."
-            )
-            return
-        downloads = st.columns(4 if selected_notes else 3)
-        downloads[0].download_button(
-            (
-                "Download Current-View Metrics CSV"
-                if export_mode == "current_view"
-                else "Download Master Metrics CSV"
-            ),
-            data=prepared_exports["csv"],
-            file_name="VerseVAD_poem_comparison_set.csv",
-            mime="text/csv",
-            key="comparison_set_download_csv",
-            width="stretch",
-        )
-        downloads[1].download_button(
-            "Download Readable Word Report",
-            data=prepared_exports["report"],
-            file_name="VerseVAD_poem_comparison_set.docx",
-            mime=(
-                "application/vnd.openxmlformats-officedocument."
-                "wordprocessingml.document"
-            ),
-            key="comparison_set_download_docx",
-            width="stretch",
-        )
-        downloads[2].download_button(
-            (
-                "Download Current-View ZIP"
-                if export_mode == "current_view"
-                else "Download Complete Audit ZIP"
-            ),
-            data=prepared_exports["bundle"],
-            file_name="VerseVAD_poem_comparison_bundle.zip",
-            mime="application/zip",
-            key="comparison_set_download_bundle",
-            width="stretch",
-        )
-        if selected_notes:
-            downloads[3].download_button(
-                "Download Research Notes CSV",
-                data=research_notes_csv(
-                    selected_notes,
-                    include_metadata=include_note_metadata,
-                ),
-                file_name="VerseVAD_poem_comparison_notes.csv",
-                mime="text/csv",
-                key="comparison_set_download_notes_csv",
-                width="stretch",
-            )
-        with st.expander("How to read a comparison set", expanded=False):
-            st.markdown(
-                "- Compare values only within the same source, scale, scope, and weighting.\n"
-                "- Range is maximum minus minimum across available poem values.\n"
-                "- Within-poem SD describes dispersion among matched observations inside each poem.\n"
-                "- Categorical evidence is summarized by counts rather than numerical averaging.\n"
-                "- Read coverage and denominators before interpreting apparent differences."
-            )
-
 
 def _comparison_profile_state(
     profile_name: str,
@@ -2923,8 +2734,8 @@ def _render_shared_comparison_configuration(
 def render_compare_poems_workspace(
     preprocessor: TextPreprocessor,
     readiness: ResourceReadiness,
-) -> None:
-    """Render a session-only shared-design comparison of two through ten poems."""
+) -> PoemComparisonSet | None:
+    """Render the shared-design setup and return the completed poem analyses."""
 
     pending_pronunciation_overrides = st.session_state.pop(
         "_pending_compare_pronunciation_overrides",
@@ -3253,6 +3064,7 @@ def render_compare_poems_workspace(
                         ),
                         include_inherited_form="inherited_form" in selected,
                         include_versemap="versemap" in selected,
+                        include_experiential_dynamics_measurements=True,
                         analysis_cache_enabled=st.session_state.get(
                             "analysis_cache_enabled",
                             True,
@@ -3295,6 +3107,9 @@ def render_compare_poems_workspace(
                         st.session_state["poem_comparison_set"] = (
                             build_poem_comparison_set(analyses)
                         )
+                        st.session_state["compare_report_poem_index"] = 0
+                        st.session_state["compare_poem_report_section"] = "Overview"
+                        st.session_state.pop("compare_prepared_exports", None)
                         st.session_state[
                             "compare_results_pronunciation_overrides"
                         ] = st.session_state.get(
@@ -3315,7 +3130,15 @@ def render_compare_poems_workspace(
 
     comparison_set = st.session_state.get("poem_comparison_set")
     if isinstance(comparison_set, PoemComparisonSet):
-        _render_comparison_set_results(comparison_set)
+        if tuple(
+            st.session_state[f"compare_{poem_id}_text"] for poem_id in poem_ids
+        ) != tuple(item.request.original_text for item in comparison_set.analyses):
+            st.warning(
+                "The poem text has changed since this comparison was calculated. "
+                "Analyze the poems again before using the results."
+            )
+        return comparison_set
+    return None
 
 
 __all__ = [
@@ -3323,4 +3146,5 @@ __all__ = [
     "_chart_domain",
     "_report_location",
     "render_compare_poems_workspace",
+    "render_side_by_side_metrics",
 ]

@@ -220,6 +220,11 @@ from versevad.poetry_id import (
     ThresholdProfile,
 )
 from versevad.ui.poetry_id import render_poetry_id
+import versevad.ui.experiential_dynamics as _experiential_ui
+
+if getattr(_experiential_ui, "EXPERIENTIAL_PANEL_RUNTIME_VERSION", 0) < 1:
+    importlib.reload(_experiential_ui)
+
 from versevad.ui.experiential_dynamics import (
     render_experiential_assessment,
     render_experiential_panel,
@@ -957,18 +962,32 @@ def _render_resource_setup_notice(readiness: ResourceReadiness) -> None:
 
 
 workspace_page, _appearance_mode = render_app_shell()
+comparison_set = None
+is_comparison = workspace_page == "Compare Poems"
 resource_readiness = installed_resource_readiness()
+concreteness_status = resource_readiness.concreteness
+frequency_status = resource_readiness.frequency
+aoa_status = resource_readiness.aoa
+sensorimotor_status = resource_readiness.sensorimotor
 _render_resource_setup_notice(resource_readiness)
 if workspace_page == "Personal Corpus":
     from versevad.ui.personal_corpus import render_personal_corpus_workspace
 
     render_personal_corpus_workspace(_preprocessor(), resource_readiness)
-if workspace_page == "Compare Poems":
-    from versevad.ui.comparison import render_compare_poems_workspace
+if is_comparison:
+    import versevad.ui.comparison as _comparison_ui
+
+    if not hasattr(_comparison_ui, "render_side_by_side_metrics"):
+        importlib.reload(_comparison_ui)
+    from versevad.ui.comparison import (
+        _render_comparison_pronunciation_review,
+        render_compare_poems_workspace,
+        render_side_by_side_metrics,
+    )
     from versevad.ui.research import render_historical_analysis_notice
 
     render_historical_analysis_notice(workspace_page)
-    render_compare_poems_workspace(_preprocessor(), resource_readiness)
+    comparison_set = render_compare_poems_workspace(_preprocessor(), resource_readiness)
 if workspace_page == "Saved Projects":
     from versevad.ui.corpus import render_corpus_workspace
 
@@ -1240,10 +1259,6 @@ if workspace_page in {"Single Poem", "Other Text"}:
             for spec in LEXICON_SPECS
             if spec.lexicon_id in resource_readiness.available_lexicon_ids
         }
-        concreteness_status = resource_readiness.concreteness
-        frequency_status = resource_readiness.frequency
-        aoa_status = resource_readiness.aoa
-        sensorimotor_status = resource_readiness.sensorimotor
         pronunciation_statuses = resource_readiness.pronunciation
         pronunciation_available = resource_readiness.pronunciation_available
         unavailable_modules = {
@@ -2893,17 +2908,41 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 )
             st.stop()
 
+if comparison_set is not None:
+    is_other_text = False
     st.divider()
+    poem_positions = range(len(comparison_set.analyses))
+    if st.session_state.get("compare_report_poem_index") not in poem_positions:
+        st.session_state["compare_report_poem_index"] = 0
+    poem_index = st.selectbox(
+        "Poem to view",
+        options=poem_positions,
+        format_func=lambda index: (
+            f"{index + 1}. {comparison_set.analyses[index].document.title}"
+        ),
+        key="compare_report_poem_index",
+        help="Switch poems without changing the report section, scope, or weighting.",
+    )
+    workspace = comparison_set.analyses[poem_index]
+
+if workspace_page in {"Single Poem", "Other Text"} or comparison_set is not None:
+    if not is_comparison:
+        st.divider()
     render_section_intro(
         workspace.document.title,
-        "Current completed result. Use the report-family navigation below to move "
-        "between overview, detailed evidence, diagnostics, and exports.",
+        (
+            f"Poem {poem_index + 1} of {len(comparison_set.analyses)}. "
+            "All poems were analyzed using the same settings."
+            if is_comparison
+            else "Current completed result. Use the report-family navigation below "
+            "to move between overview, detailed evidence, diagnostics, and exports."
+        ),
     )
     st.caption(
         f"Text version {workspace.document.text_version_id} · "
         f"Phrase policy: {workspace.request.phrase_policy.value.replace('_', ' ')}"
     )
-    bibliographic_details = [
+    bibliographic_details = [] if is_comparison else [
         value
         for value in (
             st.session_state.get("text_author", "").strip(),
@@ -2927,9 +2966,13 @@ if workspace_page in {"Single Poem", "Other Text"}:
         "Export & Help",
     )
     report_state_key = (
-        "other_text_report_section"
-        if is_other_text
+        "compare_poem_report_section"
+        if is_comparison
+        else "other_text_report_section" if is_other_text
         else "single_poem_report_section"
+    )
+    prepared_exports_key = (
+        "compare_prepared_exports" if is_comparison else "prepared_workspace_exports"
     )
     focus_pronunciation_attention = bool(
         st.session_state.pop(
@@ -2939,7 +2982,9 @@ if workspace_page in {"Single Poem", "Other Text"}:
     )
     focus_experiential_dynamics = bool(
         st.session_state.pop(
-            "_single_poem_focus_experiential_dynamics",
+            "_compare_focus_experiential_dynamics"
+            if is_comparison
+            else "_single_poem_focus_experiential_dynamics",
             False,
         )
     )
@@ -2964,7 +3009,9 @@ if workspace_page in {"Single Poem", "Other Text"}:
     if active_report_section != "Export & Help":
         st.session_state[last_report_key] = active_report_section
     with report_controls_container:
-        report_workspace_id = "other_text" if is_other_text else "single_poem"
+        report_workspace_id = (
+            "compare_poems" if is_comparison else "other_text" if is_other_text else "single_poem"
+        )
         profile_state = render_report_profile_controls(
             report_workspace_id,
             annotation_active=(active_report_section == "Interactive Annotation"),
@@ -2987,6 +3034,21 @@ if workspace_page in {"Single Poem", "Other Text"}:
     annotation_tab = report_containers.get("Interactive Annotation")
     evidence_diagnostics_tab = report_containers["Evidence & Diagnostics"]
     export_help_tab = report_containers["Export & Help"]
+
+    if is_comparison and active_report_section not in {
+        "Interactive Annotation", "Export & Help",
+    }:
+        with report_containers[active_report_section]:
+            comparison_details = st.expander(
+                "Side-by-Side Metrics",
+                key=f"compare_side_by_side_{report_sections.index(active_report_section)}",
+                on_change="rerun",
+            )
+            if comparison_details.open:
+                with comparison_details:
+                    render_side_by_side_metrics(
+                        comparison_set, active_report_section, profile_state,
+                    )
 
     if (
         annotation_tab is not None
@@ -3358,23 +3420,29 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 original_text=workspace.document.original_text,
                 measurements=workspace.experiential_dynamics_measurements,
                 result=workspace.experiential_dynamics,
+                key_prefix=(
+                    f"compare_experiential_{poem_index}"
+                    if is_comparison else "experiential_dynamics"
+                ),
             )
             if experiential_result is not None:
                 workspace = replace(
                     workspace,
                     experiential_dynamics=experiential_result,
                 )
-                st.session_state["workspace"] = workspace
-                st.session_state[
-                    "experiential_dynamics_post_assessment_open"
-                ] = False
-                st.session_state["single_poem_report_section"] = (
-                    "Affective Evidence"
-                )
-                st.session_state[
-                    "_single_poem_focus_experiential_dynamics"
-                ] = True
-                st.session_state.pop("prepared_workspace_exports", None)
+                if is_comparison:
+                    analyses = list(comparison_set.analyses)
+                    analyses[poem_index] = workspace
+                    st.session_state["poem_comparison_set"] = replace(
+                        comparison_set, analyses=tuple(analyses),
+                    )
+                    st.session_state[f"compare_experiential_{poem_index}_post_assessment_open"] = False
+                    st.session_state["_compare_focus_experiential_dynamics"] = True
+                else:
+                    st.session_state["workspace"] = workspace
+                    st.session_state["experiential_dynamics_post_assessment_open"] = False
+                    st.session_state["_single_poem_focus_experiential_dynamics"] = True
+                st.session_state.pop(prepared_exports_key, None)
                 st.rerun()
 
     with inherited_form_tab:
@@ -6200,10 +6268,14 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 "A vertical bar separates words."
             )
 
-            _render_pronunciation_attention(
-                pronunciation,
-                expanded=focus_pronunciation_attention,
-            )
+            if is_comparison:
+                if active_report_section == "Sound & Form":
+                    _render_comparison_pronunciation_review(comparison_set)
+            else:
+                _render_pronunciation_attention(
+                    pronunciation,
+                    expanded=focus_pronunciation_attention,
+                )
 
             with st.expander(
                 f"Pronunciation token audit ({len(pronunciation.token_audit):,} rows)"
@@ -7535,8 +7607,12 @@ if workspace_page in {"Single Poem", "Other Text"}:
             + "|"
             + "|".join(result.analysis_id for result in workspace.results)
         )
+        evidence_key = (
+            "compare_loaded_evidence_signature" if is_comparison
+            else "loaded_evidence_signature"
+        )
         evidence_is_loaded = (
-            st.session_state.get("loaded_evidence_signature")
+            st.session_state.get(evidence_key)
             == evidence_signature
         )
         if st.button(
@@ -7551,7 +7627,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 "then retains them for unchanged results."
             ),
         ):
-            st.session_state["loaded_evidence_signature"] = evidence_signature
+            st.session_state[evidence_key] = evidence_signature
             evidence_is_loaded = True
         if not evidence_is_loaded:
             st.info(
@@ -7676,6 +7752,8 @@ if workspace_page in {"Single Poem", "Other Text"}:
             "The compact summary is meant to be opened first. The ZIP adds every "
             "detailed table needed to inspect or reproduce the result."
         )
+        if is_comparison:
+            st.caption(f"Every download includes all {len(comparison_set.analyses)} poems.")
         selected_notes, include_note_metadata = render_note_export_options(
             workspace_page,
             key_prefix="workspace_export_notes",
@@ -7684,6 +7762,8 @@ if workspace_page in {"Single Poem", "Other Text"}:
             character if character.isalnum() or character in {"-", "_"} else "_"
             for character in workspace.document.title.strip()
         ).strip("_") or "versevad_analysis"
+        if is_comparison:
+            safe_stem = "Poem_Comparison"
         export_signature = hashlib.sha256(
             (
                 workspace.document.text_version_id
@@ -7773,6 +7853,17 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 + f"|note_metadata:{include_note_metadata}"
             ).encode("utf-8")
         ).hexdigest()
+        if is_comparison:
+            export_signature = repr((
+                comparison_set.comparison_set_id,
+                tuple(
+                    analysis.experiential_dynamics.assessment_id
+                    if analysis.experiential_dynamics else ""
+                    for analysis in comparison_set.analyses
+                ),
+                tuple((note.note_id, note.updated_at) for note in selected_notes),
+                include_note_metadata,
+            ))
         export_mode_label = st.radio(
             "Export mode",
             options=("Export Current View", "Export Complete Audit"),
@@ -7821,6 +7912,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 )
                 + "|module_scope_overrides:"
                 + ",".join(sorted(module_scope_overrides))
+                + f"|annotation_scope:{profile_state.active_annotation_scope.value}"
                 + "|metadata:"
                 + "|".join(
                     str(st.session_state.get(key, ""))
@@ -7833,7 +7925,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                 )
             ).encode("utf-8")
         ).hexdigest()
-        prepared_exports = st.session_state.get("prepared_workspace_exports")
+        prepared_exports = st.session_state.get(prepared_exports_key)
         if st.button(
             "Prepare downloads",
             type="primary",
@@ -7844,37 +7936,51 @@ if workspace_page in {"Single Poem", "Other Text"}:
             ),
         ):
             with st.spinner("Preparing requested exports..."):
-                audit_bundle = detailed_export_zip(
-                    workspace,
-                    use_cache=st.session_state.get(
-                        "analysis_cache_enabled",
-                        True,
-                    ),
-                    profile_selection=profile_state.selection,
-                    export_mode=export_mode,
-                    visible_section=export_section,
-                    workspace_label=workspace_page,
-                    active_annotation_scope=profile_state.active_annotation_scope.value,
-                    active_preset=str(st.session_state.get("module_preset") or "Custom"),
-                    author=st.session_state.get("text_author", "").strip(),
-                    analysis_timestamp=str(
-                        st.session_state.get("workspace_analysis_timestamp", "")
-                    ),
-                    source_notes=" · ".join(
-                        value
-                        for value in (
-                            st.session_state.get("text_year", "").strip(),
-                            st.session_state.get("text_source_notes", "").strip(),
-                        )
-                        if value
-                    ),
-                    module_scope_overrides=tuple(sorted(module_scope_overrides)),
-                )
-                audit_bundle = add_research_notes_to_audit_bundle(
-                    audit_bundle,
-                    selected_notes,
-                    include_metadata=include_note_metadata,
-                )
+                if is_comparison:
+                    import versevad.exports.comparison as comparison_exports
+
+                    if getattr(comparison_exports, "COMPARISON_EXPORT_API_VERSION", 0) < 2:
+                        importlib.reload(comparison_exports)
+                    audit_bundle = comparison_exports.export_poem_comparison_set_bundle(
+                        comparison_set,
+                        selection=profile_state.selection,
+                        export_mode=export_mode,
+                        visible_section=export_section,
+                        active_annotation_scope=profile_state.active_annotation_scope.value,
+                        module_scope_overrides=module_scope_overrides,
+                        use_cache=st.session_state.get("analysis_cache_enabled", True),
+                        notes=selected_notes,
+                        include_note_metadata=include_note_metadata,
+                    )
+                else:
+                    audit_bundle = detailed_export_zip(
+                        workspace,
+                        use_cache=st.session_state.get("analysis_cache_enabled", True),
+                        profile_selection=profile_state.selection,
+                        export_mode=export_mode,
+                        visible_section=export_section,
+                        workspace_label=workspace_page,
+                        active_annotation_scope=profile_state.active_annotation_scope.value,
+                        active_preset=str(st.session_state.get("module_preset") or "Custom"),
+                        author=st.session_state.get("text_author", "").strip(),
+                        analysis_timestamp=str(
+                            st.session_state.get("workspace_analysis_timestamp", "")
+                        ),
+                        source_notes=" · ".join(
+                            value
+                            for value in (
+                                st.session_state.get("text_year", "").strip(),
+                                st.session_state.get("text_source_notes", "").strip(),
+                            )
+                            if value
+                        ),
+                        module_scope_overrides=tuple(sorted(module_scope_overrides)),
+                    )
+                    audit_bundle = add_research_notes_to_audit_bundle(
+                        audit_bundle,
+                        selected_notes,
+                        include_metadata=include_note_metadata,
+                    )
                 with zipfile.ZipFile(io.BytesIO(audit_bundle)) as archive:
                     narrative_report = read_analysis_report(archive)
                     selected_summary = read_master_metrics(archive)
@@ -7885,7 +7991,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
                     "report": narrative_report,
                     "bundle": audit_bundle,
                 }
-                st.session_state["prepared_workspace_exports"] = (
+                st.session_state[prepared_exports_key] = (
                     prepared_exports
                 )
         if (
@@ -8013,7 +8119,7 @@ if workspace_page in {"Single Poem", "Other Text"}:
     # one post-analysis refresh to expose save/management controls.  Deferring
     # that rerun until after the completed report has rendered means a missed
     # or delayed browser rerun can no longer hide an already-finished result.
-    if st.session_state.pop(
+    if not is_comparison and st.session_state.pop(
         "_single_text_post_analysis_refresh_pending",
         False,
     ):

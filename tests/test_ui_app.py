@@ -1,6 +1,7 @@
 import ast
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 import versevad.application as application_services
@@ -868,15 +869,23 @@ def test_interface_opens_compare_poems_workspace() -> None:
     assert "Analyze 3 Poems" in [button.label for button in app.button]
 
 
+@pytest.mark.parametrize(
+    "entrypoint",
+    [APP_PATH] + [
+        path for path in [APP_PATH.parents[3] / "streamlit_app.py"] if path.is_file()
+    ],
+    ids=lambda path: "cloud-entrypoint" if path.name == "streamlit_app.py" else "app",
+)
 def test_compare_poems_analyzes_two_and_three_poem_sets(
     tmp_path,
     monkeypatch,
+    entrypoint,
 ) -> None:
     monkeypatch.setenv(
         "VERSEVAD_RESEARCH_LIBRARY_PATH",
         str(tmp_path / "analysis-library.sqlite3"),
     )
-    app = AppTest.from_file(str(APP_PATH), default_timeout=90).run()
+    app = AppTest.from_file(str(entrypoint), default_timeout=90).run()
     _open_workspace(app, "Compare Poems")
 
     titles = [
@@ -895,7 +904,7 @@ def test_compare_poems_analyzes_two_and_three_poem_sets(
         poems,
         (
             "Bright birds sing.\nNight falls.",
-            "Dark winds rise.\nMorning comes.",
+            "Dark winds rise again.\nMorning comes.",
         ),
         strict=True,
     ):
@@ -916,14 +925,28 @@ def test_compare_poems_analyzes_two_and_three_poem_sets(
 
     assert not app.exception
     report = next(
-        field for field in app.selectbox if field.label == "Report Section"
+        field for field in app.selectbox if field.label == "Report section"
     )
     assert report.value == "Overview"
 
     report.set_value("Structure")
     app.run(timeout=60)
     assert not app.exception
-    assert "Metric to chart" in [field.label for field in app.selectbox]
+    assert "Lexical Diversity" in [section.value for section in app.subheader]
+    assert "Word Length" in [section.value for section in app.subheader]
+    assert next(metric.value for metric in app.metric if metric.label == "Lexical tokens") == "5"
+    next(field for field in app.selectbox if field.label == "Poem to view").select_index(1)
+    app.run(timeout=60)
+    assert not app.exception
+    assert app.selectbox(key="compare_poem_report_section").value == "Structure"
+    assert next(metric.value for metric in app.metric if metric.label == "Lexical tokens") == "6"
+
+    app.selectbox(key="compare_poem_report_section").set_value("Export & Help")
+    app.run(timeout=60)
+    _button(app, "Prepare downloads").click()
+    app.run(timeout=90)
+    assert not app.exception
+    assert app.session_state["compare_prepared_exports"]["summary"]
 
     _button(app, "Add Another Poem").click()
     app.run(timeout=60)
@@ -945,9 +968,10 @@ def test_compare_poems_analyzes_two_and_three_poem_sets(
 
     assert not app.exception
     report = next(
-        field for field in app.selectbox if field.label == "Report Section"
+        field for field in app.selectbox if field.label == "Report section"
     )
     assert report.value == "Overview"
+    assert len(app.selectbox(key="compare_report_poem_index").options) == 3
 
 
 def _populate_lexical_style_corpus(database_path: Path) -> str:
